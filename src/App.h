@@ -1,0 +1,239 @@
+#pragma once
+
+#include "core/AiEngine.h"
+#include "core/BookLibrary.h"
+#include "core/DataStore.h"
+#include "gfx/Canvas.h"
+#include "gfx/FontEngine.h"
+#include "net/FileDropServer.h"
+#include "net/OpdsClient.h"
+#include "net/OtaUpdater.h"
+#include "net/WebBrowser.h"
+#include "platform/Platform.h"
+#include "ui/UiChrome.h"
+#include "vibe/VibeRuntime.h"
+
+#include <atomic>
+#include <functional>
+#include <map>
+#include <mutex>
+#include <string>
+#include <thread>
+#include <vector>
+
+namespace clara {
+
+class App {
+ public:
+  explicit App(Platform& platform);
+  ~App();
+
+  bool init();
+  void render(RefreshHint hint = RefreshHint::GrayPartial);
+  void handleEvent(const InputEvent& ev);
+  void tick();
+  bool shouldExit() const { return exitRequested_; }
+  bool shouldRestart() const { return restartRequested_; }
+  void requestExit() { exitRequested_ = true; }
+
+  // Waits until any active background async job completes and runs its UI finish callback.
+  void waitForAsyncIdle();
+  bool isAsyncBusy() const { return asyncBusy_.load(); }
+
+  const Canvas& canvas() const { return canvas_; }
+  const FontEngine& fonts() const { return fonts_; }
+  const UiRegistry& hits() const { return hits_; }
+  DataStore& store() { return store_; }
+  BookLibrary& library() { return library_; }
+  AiEngine& ai() { return ai_; }
+  WebBrowser& browser() { return browser_; }
+  FileDropServer& fileDrop() { return fileDrop_; }
+  VibeRuntime& vibeRuntime() { return vibeRuntime_; }
+
+  void navigateTo(ScreenId scr);
+  void openBook(const std::string& bookId, int chapterIdx = -1);
+  void openNote(const std::string& noteId);
+  void openVibeApp(const std::string& appId, bool allowPreviewSkip = false);
+  void openVibeSetup(const std::string& appId);
+  void openKeyboard(const std::string& title, const std::string& initial,
+                    std::function<void(const std::string&)> onSubmit,
+                    bool urlMode = false);
+  void showToast(const std::string& msg);
+  std::string currentReadingPassage() const;
+
+ private:
+  Platform& platform_;
+  Canvas canvas_;
+  FontEngine fonts_;
+  DataStore store_;
+  BookLibrary library_;
+  AiEngine ai_;
+  FileDropServer fileDrop_;
+  WebBrowser browser_;
+  VibeRuntime vibeRuntime_;
+  UiRegistry hits_;
+
+  ScreenId screen_ = ScreenId::Workspace;
+  std::vector<ScreenId> navStack_;
+  OverlayId overlay_ = OverlayId::None;
+  bool sleeping_ = false;
+  bool exitRequested_ = false;
+  bool restartRequested_ = false;
+  bool needsRedraw_ = true;
+  RefreshHint pendingHint_ = RefreshHint::FullFlash;
+
+  // Background AsyncJob runner (prevents blocking UI on Gemini/Browser/OPDS curl calls)
+  std::atomic<bool> asyncBusy_{false};
+  std::atomic<bool> asyncDone_{false};
+  std::string asyncStatus_;
+  std::thread asyncThread_;
+  std::mutex asyncMutex_;
+  std::function<void()> asyncFinishFn_;
+  void runAsync(const std::string& statusLabel,
+                std::function<void()> workFn,
+                std::function<void()> finishOnUiFn);
+
+  // Toast
+  std::string toastMsg_;
+  uint64_t toastUntilMs_ = 0;
+
+  // Workspace page (0 = Core 8 tiles, 1 = Tools 4 tiles)
+  int wsPage_ = 0;
+
+  // Reader & Manga state
+  std::string activeBookId_ = "master-emissary";
+  int splitMode_ = 0;  // 0 = Focus, 1 = 52/48 Split, 2 = Expanded AI
+  SynthesisResult activeSynthesis_;
+  bool hasSynthesis_ = false;
+  bool deepenedSynthesis_ = false;
+  std::vector<PaginatedPage> cachedPages_;
+  std::string cachedBookId_;
+  int cachedChapter_ = -1;
+  int cachedSplitMode_ = -1;
+  int cachedFontSize_ = -1;
+  bool cachedAutoCtx_ = false;
+  std::string cachedReaderFont_;
+
+  bool mangaHudVisible_ = false;
+  bool mangaRtl_ = true;
+  bool mangaCrispContrast_ = true;
+  float mangaZoom_ = 1.0f;
+  int mangaPanX_ = 0;
+  int mangaPanY_ = 0;
+  int mangaDragStartX_ = 0;
+  int mangaDragStartY_ = 0;
+  bool mangaDragging_ = false;
+  bool mangaHintShown_ = false;
+  std::vector<uint8_t> cachedMangaGray_;
+  int cachedMangaW_ = 0;
+  int cachedMangaH_ = 0;
+  std::string cachedMangaBookId_;
+  int cachedMangaPage_ = -1;
+
+  // Graph state
+  int selectedNodeIdx_ = 0;
+  int graphCitPage_ = 0;
+  float graphPanX_ = 0.0f;
+  float graphPanY_ = 0.0f;
+  float graphZoom_ = 1.0f;
+  bool graphDrawerOpen_ = true;
+  int dragStartPanX_ = 0;
+  int dragStartPanY_ = 0;
+  bool graphDragging_ = false;
+
+  // Flashcards state
+  size_t cardIdx_ = 0;
+  bool cardAnswerVisible_ = true;
+
+  // Library / Notebook / Audio / Files / Logs / Transfer / Browser state
+  int libraryPage_ = 0;
+  int libraryFilter_ = 0;  // 0=All, 1=Books, 2=Manga
+  std::string activeNoteId_;
+  int noteScroll_ = 0;
+  size_t activeTranscriptIdx_ = 0;
+  int transcriptScroll_ = 0;
+  std::string currentDir_;
+  std::vector<std::string> dirEntries_;
+  std::vector<bool> dirIsDir_;
+  int fileScroll_ = 0;
+  int logScroll_ = 0;
+  int copilotScroll_ = 0;
+  int advTab_ = 0;
+  bool confirmClearDemo_ = false;
+  GithubReleaseInfo otaAvailableRelease_;
+  std::string otaCheckStatus_;
+  std::string paletteResultText_;
+
+  std::vector<OpdsCatalogEntry> opdsEntries_;
+  std::string opdsStatus_ = "Choose a cloud catalog or drop files via Wi-Fi.";
+  int opdsScroll_ = 0;
+
+  int browserPage_ = 0;
+  bool browserLinksOpen_ = false;
+  int browserLinksScroll_ = 0;
+
+  // Vibe Studio state
+  std::vector<VibeAppSummary> vibeApps_;
+  std::string activeVibeAppId_;
+  VibeAppManifest setupManifest_;
+  std::map<std::string, std::string> setupConfigDraft_;
+  std::map<std::string, std::string> setupSecretsDraft_;
+  std::string lastVibeError_;
+  uint64_t lastVibeFetchMs_ = 0;
+  int vibePartialTicks_ = 0;
+
+  // Keyboard state
+  std::string kbTitle_;
+  std::string kbBuffer_;
+  bool kbSymbols_ = false;
+  bool kbShift_ = true;
+  bool kbUrlMode_ = false;
+  std::function<void(const std::string&)> kbOnSubmit_;
+
+  void renderWorkspace(const SystemInfo& sys);
+  void renderReader(const SystemInfo& sys);
+  void renderMangaReader(const BookEntry& b, const SystemInfo& sys);
+  void renderKnowledgeGraph(const SystemInfo& sys);
+  void renderFlashcards(const SystemInfo& sys);
+  void renderDaemonConsole(const SystemInfo& sys);
+
+  void renderLibrary(const SystemInfo& sys);
+  void renderCopilot(const SystemInfo& sys);
+  void renderNotebook(const SystemInfo& sys);
+  void renderAudioPods(const SystemInfo& sys);
+  void renderFileWorkspace(const SystemInfo& sys);
+  void renderAdvancedSettings(const SystemInfo& sys);
+  void renderLogConsole(const SystemInfo& sys);
+  void renderTransfer(const SystemInfo& sys);
+  void renderBrowser(const SystemInfo& sys);
+  void renderVibeStudio(const SystemInfo& sys);
+  void renderVibeAppRun(const SystemInfo& sys);
+  void renderVibeAppSetup(const SystemInfo& sys);
+
+  void refreshVibeApps();
+  void triggerVibeFetch(bool quiet = false);
+  void startVibeGenerate(const std::string& prompt);
+  void startVibeRefine(const std::string& appId, const std::string& instruction);
+
+  void renderCommandPalette();
+  void renderQuickSettings(const SystemInfo& sys);
+  void renderAiHistory();
+  void renderKeyboard();
+
+  bool handleHit(const std::string& id, int x, int y);
+  bool handleOverlayHit(const std::string& id, int x, int y);
+  void ensureReaderPagination();
+  bool ensureMangaPageLoaded(const BookEntry& b);
+  void refreshDirListing();
+  void runPaletteAction(const std::string& actionId);
+  void triggerRedraw(RefreshHint hint = RefreshHint::GrayPartial);
+  void stepReaderFontSize(int delta);
+  void stepUiFontScale(int delta, bool wrap = false);
+  void cycleUiFontFamily();
+  void cycleReaderFontFamily();
+  void toggleBookAiContext();
+  void enterSleepMode();
+  void renderSleepScreen(const SystemInfo& sys);
+};
+
+}  // namespace clara

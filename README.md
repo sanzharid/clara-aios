@@ -1,0 +1,129 @@
+# Clara AIOS
+
+A native C++20 E-Ink AI OS designed for **1072×1448 @ 300 DPI** grayscale E-Ink displays, supporting both **Kobo Clara 2E** and **Kindle Paperwhite 3 (7th Gen, DP75SDI)**.
+
+## Highlights
+
+- **Fast Native E-Ink Reader & Workspace:** EPUB, KEPUB, CBZ, FB2, RTF, HTML, and PDF support with crisp typography, split-screen AI synthesis, Knowledge Graph, SM-2 Flashcards, Markdown Notebook, and Command Palette.
+- **Clara Vibe Studio (Lua 5.4.7 Sandbox):** Build and refine custom native E-Ink apps directly on-device or from the `:8080/studio` companion web UI.
+  - Sandboxed Lua 5.4.7 runtime with a 600k instruction watchdog.
+  - Swiss/Braun E-Ink UI & vector SDK (`card`, `button`, `pill`, `badge`, `kpi`, `sparkline`, `bar_chart`, `radar_scope`, `aircraft_icon`, `arrow`, `geocode`, `haversine_km`, `json_decode`/`json_encode`, `http_get`/`http_post_json`).
+  - Powered by the Gemini Interactions API (`gemini-4-helium`, `thinking_level: "xhigh"`, `max_output_tokens: 65536`, unescaped `===MANIFEST_JSON===` / `===LUA_CODE===` / `===END===` framing, and up to 2 dry-run auto-heal retries).
+- **Bundled SkyWatch Radar (`flight-radar`):** Live overhead aircraft radar using keyless `opendata.adsb.fi` (with `opensky-network.org` fallback) and Nominatim/Open-Meteo geocoding.
+- **Phone-Style GitHub Releases OTA:** Check for updates right from **Advanced Settings → Hardware & AI → System Update**, download the matching device release, verify SHA-256 + static ARM ELF integrity, back up the previous binary, and restart automatically.
+
+## Supported Devices, Branches & Releases
+
+| Device | Branch | Release Tag | Release Assets |
+| :--- | :--- | :--- | :--- |
+| Kobo Clara 2E | `clara-2e` | [`v4.3-clara-2e`](https://github.com/sanzharid/clara-aios/releases/tag/v4.3-clara-2e) | `clara-ota.zip`, `clara-aios`, `SHA256SUMS-clara-2e.txt` |
+| Kindle Paperwhite 3 (7th Gen, DP75SDI) | `kindle-pw3` | [`v4.3-kindle-pw3`](https://github.com/sanzharid/clara-aios/releases/tag/v4.3-kindle-pw3) | `clara-ota-kindle.zip`, `clara-aios-kindle`, `SHA256SUMS-kindle-pw3.txt` |
+
+The `main` branch holds the unified cross-platform source.
+
+---
+
+## Installation — Kobo Clara 2E
+
+### Prerequisites
+- A Kobo Clara 2E connected via USB.
+- [NickelMenu](https://pgaskin.net/NickelMenu/) installed (`.adds/nm/doc` present).
+
+### Option A: Automated USB Install (recommended if building/deploying locally)
+```bash
+python deploy.py D:/    # Replace D:/ with your Kobo mount path
+```
+This installs `.adds/clara/` (binary, fonts, static `curl`, `cacert.pem`, launcher scripts) and `.adds/nm/clara` while preserving your books and existing `.clara/config.json`.
+
+### Option B: Manual Install from GitHub Releases
+1. Download `clara-ota.zip` from the [`v4.3-clara-2e` release](https://github.com/sanzharid/clara-aios/releases/tag/v4.3-clara-2e).
+2. Extract its contents (`clara-aios`, `clara.sh`, and `fonts/*.ttf`) into `<KOBO>/.adds/clara/`.
+3. Also copy `nickel.sh` (see `NICKEL_SH` in `deploy.py`), a static ARM `curl`, and `cacert.pem` into `<KOBO>/.adds/clara/`.
+4. Create `<KOBO>/.adds/nm/clara` (LF line endings only) with:
+   ```text
+   menu_item :main :Clara AIOS :cmd_spawn :quiet :/bin/sh /mnt/onboard/.adds/clara/clara.sh
+   ```
+5. Safely eject your Kobo and tap **NickelMenu → Clara AIOS** to launch.
+
+---
+
+## Installation — Kindle Paperwhite 3 (7th Gen, DP75SDI)
+
+### Prerequisites
+- A **jailbroken** Kindle Paperwhite 3 (7th Gen, DP75SDI) with **KUAL** installed.
+- Kindle mounted via USB.
+
+### Option A: Automated USB Install (recommended)
+```bash
+python deploy_kindle.py D:/    # Replace D:/ with your Kindle mount path
+```
+This installs `/mnt/us/clara/` and the KUAL menu entry `/mnt/us/extensions/clara/` without modifying your books, KUAL, or KOReader.
+
+### Option B: Manual Install from GitHub Releases
+1. Download `clara-ota-kindle.zip` from the [`v4.3-kindle-pw3` release](https://github.com/sanzharid/clara-aios/releases/tag/v4.3-kindle-pw3).
+2. Extract `clara-aios` (renamed from `clara-aios-kindle` if downloading the raw binary), `clara.sh`, and `fonts/*.ttf` into `<KINDLE>/clara/` (`/mnt/us/clara/`).
+3. Ensure static ARM `curl` and `cacert.pem` are present in `<KINDLE>/clara/`.
+4. Create the KUAL extension in `<KINDLE>/extensions/clara/` (see `deploy_kindle.py` for `config.xml` and `menu.json`) pointing to `/bin/sh /mnt/us/clara/clara.sh --kual`.
+5. Safely eject your Kindle, open **KUAL**, and select **Clara AIOS**.
+
+---
+
+## Over-The-Air (OTA) Updates
+
+### Phone-Style Updates from GitHub Releases (Recommended)
+1. Connect your e-reader to Wi-Fi.
+2. Open **Advanced Settings → Hardware & AI**.
+3. Tap **Check** on the **System Update (v4.3)** card.
+   - Clara AIOS queries the public GitHub Releases API and automatically filters for your device channel (`-clara-2e` on Kobo, `-kindle-pw3` on Kindle).
+4. If a newer stable release is available, the button changes to **Install**. Tap it to:
+   - Download the release zip (`clara-ota.zip` or `clara-ota-kindle.zip`) and matching `SHA256SUMS-*.txt`.
+   - Verify the SHA-256 digest and validate that `clara-aios` is a static 32-bit ARM ELF executable (no `PT_INTERP`).
+   - Save a `.bak` backup of the previous binary, apply the update atomically, and restart automatically.
+
+### Local Wi-Fi Push & Pull URL Fallback
+- **Push from PC:**
+  ```bash
+  python ota_push.py <kobo-ip>
+  python ota_push.py --kindle <kindle-ip>
+  ```
+- **Pull URL on-device:** In **Advanced Settings → Hardware & AI → OTA Update (Wi-Fi)**, tap **Pull URL** and enter any direct HTTP/HTTPS URL to a `clara-ota*.zip` or raw `clara-aios` binary.
+
+---
+
+## Gemini API Key & Clara Vibe Studio
+
+- **Setting your Gemini API Key:** Enter it directly on-device via **Advanced Settings → Hardware & AI → Gemini API Key** (or place it in `.clara/gemini_api_key.txt` on the reader). Never commit API keys.
+- **Vibe Studio:** Open **Vibe Studio** from Workspace Page 2 (or browse to `http://<device-ip>:8080/studio` on the same Wi-Fi network) to generate, preview, and refine native Lua E-Ink apps.
+- **SkyWatch Radar (`flight-radar`):** Included out of the box. Open its **Setup** screen to set your home location/address and scan radius.
+
+---
+
+## Building from Source
+
+`build.py` looks for the companion `crossmux-kobo` toolchain directory adjacent to this repo (or via the `CROSSMUX_ROOT` environment variable), containing Zig, FBInk, `stb`, `miniz`, `ArduinoJson`, static `curl`, and `cacert.pem`.
+
+```bash
+# Optional: point to your toolchain directory
+export CROSSMUX_ROOT=/path/to/crossmux-kobo
+
+# Run host unit tests
+python build.py --test
+
+# Cross-compile for Kobo Clara 2E
+python build.py --kobo
+
+# Cross-compile for Kindle Paperwhite 3
+python build.py --kindle
+
+# Package OTA zip archives only
+python ota_push.py --pack-only
+python ota_push.py --pack-only --kindle
+```
+
+---
+
+## Security & Privacy
+
+- API keys (`gemini_api_key.txt`) and per-app secrets (`secrets.json`) are stored **strictly locally** on your e-reader and are never transmitted in Vibe Studio prompts or committed to this repository.
+- GitHub Releases OTA downloads require no tokens or authentication because this repository is public.
+- OTA updates strictly verify SHA-256 checksums, reject dynamic ELFs, enforce LF-only shell scripts, and keep `.bak` backups on-device.

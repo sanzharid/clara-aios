@@ -1,0 +1,31 @@
+# Build artifacts & caches
+build/
+__pycache__/
+*.pyc
+*.pyo
+*.o
+*.obj
+*.rsp
+*.exe
+*.pdb
+*.lib
+*.dll
+*.pgm
+*.zip
+
+# Local emulator / preview data & screenshots
+emu_data/
+emu_vault/
+preview_books/
+preview_data/
+preview_out/
+preview_vault/
+emulator_shots/
+
+# Secrets & local state
+*gemini_api_key*
+secrets.json
+.last_*_ip
+.env
+.env.*
+*.log
