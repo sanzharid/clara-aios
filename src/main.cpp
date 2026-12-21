@@ -289,6 +289,45 @@ void testReader(clara::App& app, clara::Platform& platform, const std::string& d
   assert(tap("reader:close_panel"));
   while (book->progressPct < 100.0f) assert(tap("reader:next_page"));
 
+  // AI summaries are about the page they were asked on, and leave the reader there
+  {
+    const int wasChapter = book->currentChapter;
+    const uint32_t wasOffset = book->currentOffset;
+    app.openBook(book->id, 1);
+    for (int i = 0; i < 4; ++i) assert(tap("reader:next_page"));
+    const uint32_t at = book->currentOffset;
+    assert(at > 0);  // well into the chapter
+    const std::string pageText = app.currentReadingPassage();
+    assert(tap("reader:menu") && tap("reader:synthesize"));
+    app.waitForAsyncIdle();
+    assert(book->currentChapter == 1 && book->currentOffset == at);
+    shot("39_reader_summary");
+    assert(pageText.compare(0, 200, app.currentReadingPassage(), 0, 200) == 0);  // same first lines on top
+    assert(tap("reader:split_close") && app.currentReadingPassage() == pageText);
+
+    app.handleEvent({InputEvent::LongPress, 500, 500});
+    assert(tap("pal:act:summarize"));
+    app.waitForAsyncIdle();
+    assert(book->currentOffset == at && tap("reader:split_close") && app.currentReadingPassage() == pageText);
+
+    const std::string summary = app.ai().synthesizePassage(book, 1, pageText, true, false).detailText;
+    assert(summary.find("opens a paragraph") != std::string::npos);
+
+    // Asked from another screen, the answer stays on that screen
+    app.navigateTo(ScreenId::Browser);
+    app.render();
+    app.handleEvent({InputEvent::LongPress, 500, 500});
+    assert(tap("pal:act:summarize"));
+    app.waitForAsyncIdle();
+    app.render();
+    shot("40_browser_summary");
+    assert(app.hits().hitTest(536, 700).rfind("reader:", 0) != 0 && tap("pal:clear_res") && tap("pal:close"));
+    app.openBook(book->id, wasChapter);
+    book->currentOffset = wasOffset;
+    app.library().saveProgress();
+    app.render();
+  }
+
   // Place, bookmarks and last book survive a restart; so do entries of books that are missing now
   {
     BookLibrary again;
