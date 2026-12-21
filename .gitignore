@@ -32,3 +32,6 @@ secrets.json
 
 # Release staging (release.py)
 dist/
+
+# Fetched build dependencies (tools/fetch_deps.py)
+deps/
