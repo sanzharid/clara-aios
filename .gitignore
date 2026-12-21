@@ -30,5 +30,8 @@ secrets.json
 .env.*
 *.log
 
+# Release staging (release.py)
+dist/
+
 # Fetched build dependencies (tools/fetch_deps.py)
 deps/

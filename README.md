@@ -73,12 +73,30 @@ This installs `/mnt/us/clara/` and the KUAL menu entry `/mnt/us/extensions/clara
 ### Phone-Style Updates from GitHub Releases (Recommended)
 1. Connect your e-reader to Wi-Fi.
 2. Open **Advanced Settings → Hardware & AI**.
-3. Tap **Check** on the **System Update (v4.3)** card.
+3. Tap **Check** on the **System Update (v<current>)** card.
    - Clara AIOS queries the public GitHub Releases API and automatically filters for your device channel (`-clara-2e` on Kobo, `-kindle-pw3` on Kindle).
 4. If a newer stable release is available, the button changes to **Install**. Tap it to:
-   - Download the release zip (`clara-ota.zip` or `clara-ota-kindle.zip`) and matching `SHA256SUMS-*.txt`.
+   - Download the matching `SHA256SUMS-*.txt` first. If the release has no checksum file, or the file does not list the zip, nothing is installed.
+   - Download the release zip (`clara-ota.zip` or `clara-ota-kindle.zip`) and check its size matches the release asset.
    - Verify the SHA-256 digest and validate that `clara-aios` is a static 32-bit ARM ELF executable (no `PT_INTERP`).
    - Save a `.bak` backup of the previous binary, apply the update atomically, and restart automatically.
+
+### Publishing a Release (for devices to pick up)
+Devices only see **stable, non-draft** releases whose tag ends in `-clara-2e` or `-kindle-pw3`, and only install assets with exactly the names above. `release.py` produces both releases in that shape:
+
+```bash
+# 1. Bump the single version source (src/net/OtaUpdater.h), then commit and push
+python release.py --bump 4.4
+git commit -am "Bump to 4.4" && git push
+
+# 2. Build both targets and check what will be uploaded (files land in dist/<tag>/)
+python release.py --build --dry-run
+
+# 3. Publish v4.4-clara-2e and v4.4-kindle-pw3 (needs GH_TOKEN/GITHUB_TOKEN or `gh auth login`)
+python release.py --build [--notes notes.md] [--targets kobo|kindle]
+```
+
+The script refuses to publish if a binary was built with a different version than the tag (otherwise devices would install it and keep offering the same update), if the tag already exists, or if the commit isn't pushed. Each release is created as a draft, the zip, binary and `SHA256SUMS` are uploaded, and only then is it published, so a device never sees a half-uploaded release.
 
 ### Local Wi-Fi Push & Pull URL Fallback
 - **Push from PC:**
@@ -116,6 +134,9 @@ python build.py --kindle    # build/clara-aios-kindle
 # Package OTA zip archives only
 python ota_push.py --pack-only
 python ota_push.py --pack-only --kindle
+
+# Stage (or publish) GitHub releases for both devices; see "Publishing a Release"
+python release.py --build --dry-run
 ```
 
 If a `crossmux-kobo` toolchain directory sits next to this repo (or `CROSSMUX_ROOT` points to one), `build.py` uses it instead of `deps/`. Set `CLARA_DEPS_DIR` to force a specific deps directory, `ZIG` to use a specific Zig binary, and `CLARA_SAMPLE_BOOKS` (path-separated list) to add sample books to host previews.
