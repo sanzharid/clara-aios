@@ -76,6 +76,7 @@ class HostPlatform final : public Platform {
   }
   int sleepCount() const { return sleepCount_; }
   void setOnEnterSleep(std::function<void()> cb) { onEnterSleep_ = std::move(cb); }
+  void advanceClock(uint64_t ms) { clockOffsetMs_ += ms; }
 
   bool httpPostJson(const std::string& /*url*/,
                     const std::vector<std::pair<std::string, std::string>>& /*headers*/,
@@ -136,7 +137,8 @@ class HostPlatform final : public Platform {
 
   uint64_t monotonicMs() const override {
     auto dur = std::chrono::steady_clock::now() - start_;
-    return static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::milliseconds>(dur).count());
+    return clockOffsetMs_ +
+           static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::milliseconds>(dur).count());
   }
 
   std::string fontsDir() const override { return fontsDir_; }
@@ -159,6 +161,7 @@ class HostPlatform final : public Platform {
       96, false, false, true, "Wi-Fi", "192.168.1.42", 680, 1200, 14.2f, 32.0f, 35, 20, true, "11:34 AM", "Fri, Dec 18"};
   std::vector<std::string> logs_;
   int sleepCount_ = 0;
+  uint64_t clockOffsetMs_ = 0;
   std::function<void()> onEnterSleep_;
 };
 
@@ -184,6 +187,10 @@ int hostGetSleepCount(Platform& p) {
 
 void hostSetOnEnterSleep(Platform& p, std::function<void()> cb) {
   static_cast<HostPlatform&>(p).setOnEnterSleep(std::move(cb));
+}
+
+void hostAdvanceClock(Platform& p, uint64_t ms) {
+  static_cast<HostPlatform&>(p).advanceClock(ms);
 }
 
 }  // namespace clara

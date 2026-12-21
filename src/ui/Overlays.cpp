@@ -87,7 +87,7 @@ void App::renderCommandPalette() {
 void App::renderQuickSettings(const SystemInfo& sys) {
   canvas_.dimBackdrop(95);
 
-  const int dh = 1030;
+  const int dh = 1110;
   canvas_.fillRoundedRect(24, 16, Canvas::WIDTH - 48, dh, 26, color::WHITE);
   canvas_.drawRoundedRect(24, 16, Canvas::WIDTH - 48, dh, 26, color::BLACK, 3);
   hits_.add("qs:noop", {24, 16, Canvas::WIDTH - 48, dh});
@@ -153,7 +153,13 @@ void App::renderQuickSettings(const SystemInfo& sys) {
                  store_.config().autoContextualizer ? "Book AI Context: ON (Inline)" : "Book AI Context: OFF (On-Demand)",
                  store_.config().autoContextualizer, IconKind::Sparkle, false, 23, 14);
 
-  fonts_.drawText(canvas_, 58, 958, "Swipe up or tap outside to dismiss  •  Hold Power 2s to exit",
+  int row7Y = 942;
+  const int sleepMin = store_.config().sleepTimeoutMin;
+  ui::drawButton(canvas_, fonts_, hits_, "qs:sleep_timer", 58, row7Y, Canvas::WIDTH - 116, 82,
+                 sleepMin > 0 ? "Sleep Timer: " + std::to_string(sleepMin) + " min idle" : "Sleep Timer: Never",
+                 sleepMin > 0, IconKind::Lock, false, 23, 14);
+
+  fonts_.drawText(canvas_, 58, 1058, "Swipe up or tap outside to dismiss  •  Hold Power 2s to exit",
                   {FontStyle::SansRegular, 21, color::INK_MUTED, TextAlign::Left, Canvas::WIDTH - 116});
 }
 
@@ -440,6 +446,11 @@ bool App::handleOverlayHit(const std::string& id, int x, int y) {
     if (id == "qs:full_refresh") {
       overlay_ = OverlayId::None;
       triggerRedraw(RefreshHint::FullFlash);
+      return true;
+    }
+    if (id == "qs:sleep_timer") {
+      cycleSleepTimeout();
+      triggerRedraw(RefreshHint::FastPartial);
       return true;
     }
     if (id == "qs:sleep") {
