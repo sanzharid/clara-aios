@@ -1,5 +1,6 @@
 #include "platform/KoboSleepLogic.h"
 #include "platform/KoboWifiLogic.h"
+#include "net/OtaUpdater.h"
 #include "platform/Platform.h"
 
 #include <arpa/inet.h>
@@ -1447,7 +1448,7 @@ bool KoboPlatform::httpGet(const std::string& url, int& statusOut, std::string& 
   std::string curlBin = pathExists("/tmp/curl") ? "/tmp/curl" : "curl";
   std::string cmd = curlBin + " -sS -L --connect-timeout 15 --max-time " +
                     std::to_string(std::max(10, timeoutSec)) +
-                    " -A 'ClaraAIOS/4.3' -o " + shellQuote(rspTpl) +
+                    " -A '" + std::string(kClaraUserAgent) + "' -o " + shellQuote(rspTpl) +
                     " -w '%{http_code}' " + shellQuote(url);
 
   FILE* pipe = ::popen(cmd.c_str(), "r");
@@ -1480,18 +1481,24 @@ bool KoboPlatform::httpDownloadToFile(const std::string& url, const std::string&
   std::string curlBin = pathExists("/tmp/curl") ? "/tmp/curl" : "curl";
   std::string cmd = curlBin + " -sS -L --connect-timeout 15 --max-time " +
                     std::to_string(std::max(15, timeoutSec)) +
-                    " -A 'ClaraAIOS/4.3' -o " + shellQuote(dstPath) +
+                    " -A '" + std::string(kClaraUserAgent) + "' -o " + shellQuote(dstPath) +
                     " -w '%{http_code}' " + shellQuote(url);
 
   FILE* pipe = ::popen(cmd.c_str(), "r");
   std::string statusStr;
+  int curlRc = -1;
   if (pipe) {
     char buf[64];
     while (std::fgets(buf, sizeof(buf), pipe)) statusStr += buf;
-    ::pclose(pipe);
+    curlRc = ::pclose(pipe);
   }
   if (!statusStr.empty()) statusOut = std::atoi(statusStr.c_str());
-  return statusOut >= 200 && statusOut < 400 && pathExists(dstPath);
+  // curl reports the HTTP code even when the transfer was cut short (e.g. --max-time hit
+  // mid-download), so also require a clean exit; otherwise drop the partial file.
+  bool curlOk = curlRc != -1 && WIFEXITED(curlRc) && WEXITSTATUS(curlRc) == 0;
+  bool ok = curlOk && statusOut >= 200 && statusOut < 400 && pathExists(dstPath);
+  if (!ok) ::unlink(dstPath.c_str());
+  return ok;
 }
 
 std::unique_ptr<Platform> createKoboPlatform() {

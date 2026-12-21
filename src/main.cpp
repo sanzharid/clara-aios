@@ -945,6 +945,8 @@ int main() {
   std::signal(SIGTERM, handleSignal);
   std::signal(SIGINT, handleSignal);
   std::signal(SIGPIPE, SIG_IGN);
+  // Also keeps the version marker in the binary, which release.py checks before publishing.
+  std::fprintf(stderr, "[CLARA] %s\n", clara::kClaraVersionMarker);
 
   auto platform = clara::createKindlePlatform();
   clara::App app(*platform);
@@ -986,6 +988,8 @@ int main() {
   std::signal(SIGTERM, handleSignal);
   std::signal(SIGINT, handleSignal);
   std::signal(SIGPIPE, SIG_IGN);
+  // Also keeps the version marker in the binary, which release.py checks before publishing.
+  std::fprintf(stderr, "[CLARA] %s\n", clara::kClaraVersionMarker);
 
   auto platform = clara::createKoboPlatform();
   clara::App app(*platform);

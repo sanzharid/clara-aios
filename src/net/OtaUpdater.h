@@ -4,9 +4,19 @@
 #include <cstdint>
 #include <string>
 
+// Single source of truth for the app version. release.py reads this line, refuses to
+// publish a release whose tag does not match it, and checks that the built binary
+// carries kClaraVersionMarker, so a device never installs a build that still reports
+// an older version (which would make it offer the same update again forever).
+#ifndef CLARA_VERSION_STR
+#define CLARA_VERSION_STR "4.3"
+#endif
+
 namespace clara {
 
-inline constexpr const char* kClaraVersion = "4.3";
+inline constexpr const char* kClaraVersion = CLARA_VERSION_STR;
+inline constexpr const char* kClaraVersionMarker = "CLARA_AIOS_VERSION=" CLARA_VERSION_STR;
+inline constexpr const char* kClaraUserAgent = "ClaraAIOS/" CLARA_VERSION_STR;
 inline constexpr const char* kGithubReleasesApiUrl =
     "https://api.github.com/repos/sanzharid/clara-aios/releases?per_page=15";
 #ifdef CLARA_KINDLE

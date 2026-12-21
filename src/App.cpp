@@ -1914,16 +1914,26 @@ bool App::handleHit(const std::string& id, int x, int y) {
       auto res = std::make_shared<OtaResult>();
       std::string tmpPath = (fs::path(platform_.dataDir()) / "ota_download.tmp").string();
       runAsync("✦ Downloading " + rel.tag + "...", [this, rel, tmpPath, res]() {
+        // Release installs are only allowed with a published checksum: the SHA256SUMS
+        // asset must exist and list this exact asset, or nothing is downloaded.
+        if (rel.sha256Url.empty()) {
+          res->message = std::string("Release has no ") + kOtaShaFile + " — not installing";
+          return;
+        }
         std::string expectedSha;
-        if (!rel.sha256Url.empty()) {
-          int shaSt = 0;
-          std::string shaBody;
-          if (platform_.httpGet(rel.sha256Url, shaSt, shaBody, 20) && shaSt == 200) {
-            expectedSha = extractSha256ForAsset(shaBody, rel.assetName);
-          }
+        int shaSt = 0;
+        std::string shaBody;
+        if (!platform_.httpGet(rel.sha256Url, shaSt, shaBody, 30) || shaSt != 200) {
+          res->message = "Checksum download failed (HTTP " + std::to_string(shaSt) + ")";
+          return;
+        }
+        expectedSha = extractSha256ForAsset(shaBody, rel.assetName);
+        if (expectedSha.size() != 64) {
+          res->message = rel.assetName + " missing from " + kOtaShaFile + " — not installing";
+          return;
         }
         int st = 0;
-        if (!platform_.httpDownloadToFile(rel.downloadUrl, tmpPath, st, 120)) {
+        if (!platform_.httpDownloadToFile(rel.downloadUrl, tmpPath, st, 300)) {
           res->message = "Download failed (HTTP " + std::to_string(st) + ")";
           return;
         }
@@ -1932,6 +1942,11 @@ bool App::handleHit(const std::string& id, int x, int y) {
         ifs.close();
         std::error_code ec;
         fs::remove(tmpPath, ec);
+        if (rel.assetSize > 0 && bytes.size() != rel.assetSize) {
+          res->message = "Download incomplete (" + std::to_string(bytes.size()) + " of " +
+                         std::to_string(rel.assetSize) + " bytes)";
+          return;
+        }
         *res = applyOtaPayload(platform_.appDir(),
                                reinterpret_cast<const uint8_t*>(bytes.data()),
                                bytes.size(),
