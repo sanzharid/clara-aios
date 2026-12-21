@@ -546,6 +546,10 @@ void KindlePlatform::present(const uint8_t* grayBuf, Rect /*dirty*/, RefreshHint
   int dirtyLeft = viewW;
   int dirtyBottom = -1;
   int dirtyRight = -1;
+  // DU only drives pixels to pure black or white. A pixel whose new value is a
+  // gray (anti-aliased text edges, the gray input box behind a deleted letter)
+  // is left as it was, so erased letters and old cursors stay on screen.
+  bool targetsBiLevel = true;
 
   if (doFlash) {
     dirtyLeft = 0;
@@ -563,6 +567,7 @@ void KindlePlatform::present(const uint8_t* grayBuf, Rect /*dirty*/, RefreshHint
         if (curRow[kx] != prevRow[kx]) {
           if (kx < dirtyLeft) dirtyLeft = kx;
           if (kx > dirtyRight) dirtyRight = kx;
+          if (curRow[kx] != 0x00 && curRow[kx] != 0xFF) targetsBiLevel = false;
         }
       }
     }
@@ -589,13 +594,15 @@ void KindlePlatform::present(const uint8_t* grayBuf, Rect /*dirty*/, RefreshHint
     cfg.wfm_mode = WFM_GC16;
     cfg.is_flashing = true;
     partialSinceFlash_ = 0;
-  } else if (hint == RefreshHint::FastPartial && areaRatio < 0.18f) {
+  } else if (hint == RefreshHint::FastPartial && areaRatio < 0.18f && targetsBiLevel) {
     cfg.wfm_mode = WFM_DU;
     cfg.is_flashing = false;
   } else {
     cfg.wfm_mode = WFM_REAGL;
     cfg.is_flashing = false;
-    ++partialSinceFlash_;
+    // Small fast updates (typing, toggles) don't count toward the periodic
+    // full flash, so the screen doesn't flash every few keystrokes.
+    if (!(hint == RefreshHint::FastPartial && areaRatio < 0.18f)) ++partialSinceFlash_;
   }
 
   fbink_refresh(fbfd_, static_cast<uint32_t>(top), static_cast<uint32_t>(left),
