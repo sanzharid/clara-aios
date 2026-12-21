@@ -29,7 +29,7 @@ void App::renderSleepScreen(const SystemInfo& sys) {
 
   canvas_.drawLine(cardX + 90, cardY + 436, cardX + cardW - 90, cardY + 436, color::BORDER_MED, 2);
 
-  if (BookEntry* b = library_.findById(activeBookId_)) {
+  if (BookEntry* b = library_.findById(activeBookId_); b && !b->hidden) {
     fonts_.drawText(canvas_, cardX + 48, cardY + 474, "CURRENTLY READING",
                     {FontStyle::SansBold, 21, color::INK_MUTED, TextAlign::Center, cardW - 96});
     fonts_.drawWrappedText(canvas_, cardX + 56, cardY + 520, cardW - 112, 160, b->title,
@@ -78,7 +78,7 @@ void App::renderWorkspace(const SystemInfo& sys) {
   };
 
   TileDef coreTiles[8] = {
-      {"tile:library", "Library & Manga", std::to_string(library_.books().size()) + " Books • EPUB/CBZ", IconKind::Book},
+      {"tile:library", "Library & Manga", std::to_string(library_.visibleBookCount()) + " Books • EPUB/CBZ", IconKind::Book},
       {"tile:copilot", "AI Copilot",
        store_.config().aiMode == "gemini" ? "Gemini Cloud Active" : "Local RAG Chat", IconKind::Sparkle},
       {"tile:graph", "Knowledge Graph", std::to_string(store_.graphNodes().size()) + " Concepts", IconKind::Graph},

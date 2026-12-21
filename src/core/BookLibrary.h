@@ -38,12 +38,20 @@ struct Highlight {
   std::string note;
 };
 
+// Where the Library lists an entry. Files are things that can be opened but are
+// rarely books: text, Markdown, web pages, single pictures, ordinary ZIP archives.
+enum class BookShelf { Books, Manga, Files };
+
 struct BookEntry {
   std::string id;
   std::string title;
   std::string author;
   std::string path;        // empty for built-in showcase book
   std::string format;      // "EPUB" | "KEPUB" | "CBZ" | "PDF" | "FB2" | "HTML" | "RTF" | "TXT" | "MD" | "IMG" | "BUILTIN"
+  BookShelf fileShelf = BookShelf::Books;  // from the file type; see shelf()
+  bool keepInBooks = false;                // the reader moved this file to Books
+  bool hidden = false;
+  int readMark = -1;                       // set by hand: 1 read, 0 unread; -1 follows the progress
   bool isImageBook = false;
   bool loaded = false;
   int currentChapter = 0;
@@ -61,6 +69,11 @@ struct BookEntry {
   std::map<std::string, std::string> embeddedImages;     // FB2 pictures by id
   std::vector<std::string> imageEntries;                 // for CBZ/ZIP/IMG
   std::vector<std::pair<size_t, size_t>> pdfJpegRanges;  // offset, len for scanned PDF
+
+  BookShelf shelf() const { return keepInBooks ? BookShelf::Books : fileShelf; }
+  bool finished() const { return progressPct >= 99.5f; }
+  bool isRead() const { return readMark < 0 ? finished() : readMark == 1; }
+  void setRead(bool read) { readMark = read ? 1 : (finished() ? 0 : -1); }
 };
 
 // Reading progress (0..100) at a place in a text book, and back.
@@ -78,6 +91,10 @@ class BookLibrary {
   std::vector<BookEntry>& books() { return books_; }
   const std::vector<BookEntry>& books() const { return books_; }
   BookEntry* findById(const std::string& id);
+  // The first book that isn't hidden, or "" when there is none.
+  std::string firstBookId() const;
+  // Books and manga, without files and hidden ones.
+  size_t visibleBookCount() const;
 
   bool ensureLoaded(BookEntry& book);
   bool decodeMangaPage(const BookEntry& book, int pageIdx,

@@ -317,6 +317,21 @@ std::string extractPdfStreamText(const std::string& stream) {
   return out;
 }
 
+// Most .zip files on a reader are fonts, plugins or backups; a comic is mostly pictures.
+bool isComicArchive(const std::string& path) {
+  mz_zip_archive zip{};
+  if (!mz_zip_reader_init_file(&zip, path.c_str(), 0)) return false;
+  int files = 0, images = 0;
+  for (mz_uint i = 0; i < mz_zip_reader_get_num_files(&zip); ++i) {
+    mz_zip_archive_file_stat st;
+    if (!mz_zip_reader_file_stat(&zip, i, &st) || mz_zip_reader_is_file_a_directory(&zip, i)) continue;
+    ++files;
+    if (isImageFilename(toLower(st.m_filename))) ++images;
+  }
+  mz_zip_reader_end(&zip);
+  return images > 0 && images * 2 >= files;
+}
+
 }  // namespace
 
 void BookLibrary::init(const std::string& dataDir, const std::string& booksDir) {
@@ -454,21 +469,26 @@ void BookLibrary::scanBooksDir() {
     } else if (endsWith(low, ".cbz") || endsWith(low, ".zip")) {
       b.format = "CBZ";
       b.isImageBook = true;
+      b.fileShelf = endsWith(low, ".cbz") || isComicArchive(b.path) ? BookShelf::Manga : BookShelf::Files;
     } else if (endsWith(low, ".pdf")) {
       b.format = "PDF";
     } else if (endsWith(low, ".fb2")) {
       b.format = "FB2";
     } else if (endsWith(low, ".html") || endsWith(low, ".htm") || endsWith(low, ".xhtml")) {
       b.format = "HTML";
+      b.fileShelf = BookShelf::Files;
     } else if (endsWith(low, ".rtf")) {
       b.format = "RTF";
     } else if (endsWith(low, ".md")) {
       b.format = "MD";
+      b.fileShelf = BookShelf::Files;
     } else if (endsWith(low, ".txt")) {
       b.format = "TXT";
+      b.fileShelf = BookShelf::Files;
     } else if (isImageFilename(low)) {
       b.format = "IMG";
       b.isImageBook = true;
+      b.fileShelf = BookShelf::Files;
     }
 
     size_t dash = fname.find(" - ");
@@ -480,7 +500,7 @@ void BookLibrary::scanBooksDir() {
       std::string parentName = p.parent_path().filename().string();
       b.author = (!parentName.empty() && p.parent_path() != fs::path(booksDir_))
                      ? parentName
-                     : (b.isImageBook ? "Manga / Comic" : "Local Library");
+                     : (b.fileShelf == BookShelf::Manga ? "Manga / Comic" : "Local Library");
     }
     books_.push_back(std::move(b));
   }
@@ -491,6 +511,19 @@ BookEntry* BookLibrary::findById(const std::string& id) {
     if (b.id == id) return &b;
   }
   return nullptr;
+}
+
+std::string BookLibrary::firstBookId() const {
+  for (const auto& b : books_) {
+    if (!b.hidden && b.shelf() != BookShelf::Files) return b.id;
+  }
+  return {};
+}
+
+size_t BookLibrary::visibleBookCount() const {
+  return static_cast<size_t>(std::count_if(books_.begin(), books_.end(), [](const BookEntry& b) {
+    return !b.hidden && b.shelf() != BookShelf::Files;
+  }));
 }
 
 bool BookLibrary::loadEpub(BookEntry& book) {
@@ -1136,6 +1169,9 @@ void BookLibrary::loadProgress() {
     b.progressPct = bo["progress"] | b.progressPct;
     if (bo["offset"].is<uint32_t>()) b.currentOffset = bo["offset"].as<uint32_t>();
     else if (!b.loaded) b.legacyPage = b.currentPage;
+    if (bo["read"].is<bool>()) b.readMark = bo["read"].as<bool>() ? 1 : 0;
+    b.hidden = bo["hidden"] | false;
+    b.keepInBooks = bo["asBook"] | false;
     b.bookmarks.clear();
     for (JsonObjectConst m : bo["bookmarks"].as<JsonArrayConst>()) {
       b.bookmarks.push_back({m["chapter"] | 0, m["offset"] | 0u, m["text"] | ""});
@@ -1158,12 +1194,17 @@ void BookLibrary::saveProgress() {
   if (!doc["books"].is<JsonObject>()) doc["books"].to<JsonObject>();
   if (!lastBookId_.empty()) doc["lastBook"] = lastBookId_;
   JsonObject obj = doc["books"].as<JsonObject>();
-  for (const auto& b : books_) {
+  for (auto& b : books_) {
+    // Marked unread at the end and now being read again: finishing it counts once more.
+    if (b.readMark == 0 && !b.finished()) b.readMark = -1;
     JsonObject bo = obj[b.id].to<JsonObject>();
     bo["chapter"] = b.currentChapter;
     bo["page"] = b.legacyPage >= 0 ? b.legacyPage : b.currentPage;
     if (b.legacyPage < 0) bo["offset"] = b.currentOffset;
     bo["progress"] = b.progressPct;
+    if (b.readMark >= 0) bo["read"] = b.readMark == 1;
+    if (b.hidden) bo["hidden"] = true;
+    if (b.keepInBooks) bo["asBook"] = true;
     for (const auto& m : b.bookmarks) {
       JsonObject mo = bo["bookmarks"].add<JsonObject>();
       mo["chapter"] = m.chapter;

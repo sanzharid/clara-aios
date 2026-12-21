@@ -46,8 +46,8 @@ bool App::init() {
   }
   if (library_.findById(library_.lastBookId())) {
     activeBookId_ = library_.lastBookId();
-  } else if (!library_.findById(activeBookId_) && !library_.books().empty()) {
-    activeBookId_ = library_.books().front().id;
+  } else if (!library_.findById(activeBookId_)) {
+    activeBookId_ = library_.firstBookId();
   }
   if (auto* b = library_.findById(activeBookId_)) {
     if (store_.config().autoContextualizer) {
@@ -156,6 +156,7 @@ void App::openBook(const std::string& bookId, int chapterIdx) {
   if (!b) return;
   library_.ensureLoaded(*b);
   activeBookId_ = b->id;
+  paletteBookId_.clear();
   library_.setLastBookId(b->id);
   if (b->isImageBook) {
     mangaZoom_ = 1.0f;
@@ -573,9 +574,8 @@ void App::handleEvent(const InputEvent& ev) {
         openDockEditor(std::atoi(held.c_str() + 10));
         return;
       }
-      paletteResultText_.clear();
-      overlay_ = OverlayId::CommandPalette;
-      triggerRedraw(RefreshHint::GrayPartial);
+      const size_t bookAt = held.rfind("lib:open:", 0) == 0 || held.rfind("lib:read:", 0) == 0 ? 9 : std::string::npos;
+      openCommandPalette(bookAt == std::string::npos ? std::string() : held.substr(bookAt));
     }
     return;
   }
@@ -586,9 +586,7 @@ void App::handleEvent(const InputEvent& ev) {
     return;
   }
   if (ev.type == InputEvent::SwipeUp && ev.startY >= Canvas::HEIGHT - 170 && overlay_ == OverlayId::None) {
-    paletteResultText_.clear();
-    overlay_ = OverlayId::CommandPalette;
-    triggerRedraw(RefreshHint::GrayPartial);
+    openCommandPalette();
     return;
   }
   if (ev.type == InputEvent::SwipeRight && ev.startX <= 80 && overlay_ == OverlayId::None) {
@@ -736,9 +734,7 @@ bool App::handleHit(const std::string& id, int x, int y) {
     return true;
   }
   if (id == "__palette") {
-    paletteResultText_.clear();
-    overlay_ = OverlayId::CommandPalette;
-    triggerRedraw(RefreshHint::GrayPartial);
+    openCommandPalette();
     return true;
   }
   if (id == "__quick_settings") {
@@ -1166,26 +1162,24 @@ bool App::handleHit(const std::string& id, int x, int y) {
   }
 
   // Library
-  if (id.rfind("lib:filter:", 0) == 0) {
-    libraryFilter_ = std::atoi(id.c_str() + 11);
+  if (id.rfind("lib:shelf:", 0) == 0) {
+    libraryShelf_ = std::atoi(id.c_str() + 10);
     libraryPage_ = 0;
     triggerRedraw(RefreshHint::GrayPartial);
     return true;
   }
-  if (id == "lib:prev") {
-    if (libraryPage_ > 0) --libraryPage_;
+  if (id.rfind("lib:status:", 0) == 0) {
+    libraryStatus_ = std::atoi(id.c_str() + 11);
+    libraryPage_ = 0;
     triggerRedraw(RefreshHint::GrayPartial);
     return true;
   }
-  if (id == "lib:next") {
-    size_t count = 0;
-    for (const auto& b : library_.books()) {
-      if (libraryFilter_ == 1 && b.isImageBook) continue;
-      if (libraryFilter_ == 2 && !b.isImageBook) continue;
-      ++count;
-    }
-    int maxPg = std::max(0, static_cast<int>((count + 3) / 4) - 1);
-    if (libraryPage_ < maxPg) ++libraryPage_;
+  if (id.rfind("lib:read:", 0) == 0) {
+    if (BookEntry* b = library_.findById(id.substr(9))) setBookRead(*b, !b->isRead());
+    return true;
+  }
+  if (id == "lib:prev" || id == "lib:next") {
+    libraryPage_ += (id == "lib:next") ? 1 : -1;  // clamped when drawn
     triggerRedraw(RefreshHint::GrayPartial);
     return true;
   }
@@ -1706,9 +1700,7 @@ bool App::handleHit(const std::string& id, int x, int y) {
     store_.saveConfig();
     library_.setIncludeSampleBook(!store_.config().hideSampleBook);
     library_.rescan();
-    if (!library_.findById(activeBookId_) && !library_.books().empty()) {
-      activeBookId_ = library_.books().front().id;
-    }
+    if (!library_.findById(activeBookId_)) activeBookId_ = library_.firstBookId();
     showToast(store_.config().hideSampleBook ? "Built-in sample book hidden" : "Built-in sample book shown");
     triggerRedraw(RefreshHint::GrayPartial);
     return true;
@@ -1729,11 +1721,7 @@ bool App::handleHit(const std::string& id, int x, int y) {
       cardIdx_ = 0;
       activeTranscriptIdx_ = 0;
       transcriptScroll_ = 0;
-      if (!library_.books().empty()) {
-        activeBookId_ = library_.books().front().id;
-      } else {
-        activeBookId_.clear();
-      }
+      activeBookId_ = library_.firstBookId();
       confirmClearDemo_ = false;
       showToast("Cleared generated & demo data");
       triggerRedraw(RefreshHint::FullFlash);

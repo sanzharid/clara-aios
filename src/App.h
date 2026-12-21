@@ -192,7 +192,8 @@ class App {
 
   // Library / Notebook / Audio / Files / Logs / Transfer / Browser state
   int libraryPage_ = 0;
-  int libraryFilter_ = 0;  // 0=All, 1=Books, 2=Manga
+  int libraryShelf_ = 0;   // 0=Books, 1=Manga, 2=Files, 3=Hidden
+  int libraryStatus_ = 0;  // 0=All, 1=Unread, 2=Read
   std::string activeNoteId_;
   int noteScroll_ = 0;
   size_t activeTranscriptIdx_ = 0;
@@ -208,6 +209,7 @@ class App {
   GithubReleaseInfo otaAvailableRelease_;
   std::string otaCheckStatus_;
   std::string paletteResultText_;
+  std::string paletteBookId_;  // the Library book that was held to open the palette
 
   std::vector<OpdsCatalogEntry> opdsEntries_;
   std::string opdsStatus_ = "Choose a cloud catalog or drop files via Wi-Fi.";
@@ -250,6 +252,7 @@ class App {
   void renderDaemonConsole(const SystemInfo& sys);
 
   void renderLibrary(const SystemInfo& sys);
+  std::vector<const BookEntry*> libraryListing() const;
   void renderCopilot(const SystemInfo& sys);
   void renderNotebook(const SystemInfo& sys);
   void renderAudioPods(const SystemInfo& sys);
@@ -268,6 +271,10 @@ class App {
   void startVibeRefine(const std::string& appId, const std::string& instruction);
 
   void renderCommandPalette();
+  void openCommandPalette(const std::string& bookId = {});
+  BookEntry* paletteBook();
+  void runPaletteBookAction(const std::string& action);
+  void setBookRead(BookEntry& b, bool read);
   void renderQuickSettings(const SystemInfo& sys);
   void renderAiHistory();
   void renderTimeSettings();
