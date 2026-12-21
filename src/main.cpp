@@ -327,6 +327,10 @@ void testLibrary(clara::App& app, clara::Platform& platform, const std::string& 
   fonts.setUiScalePct(145);
   shot("53_library_large_text");
   fonts.setUiScalePct(scale);
+  for (const char* name : {"my api key.txt", "Plain Novel.txt", "readme.md", "Plugin Backup.zip", "Short Comic.zip"}) {
+    std::filesystem::remove(booksDir + "/" + name);
+  }
+  app.library().rescan();
   std::printf("LIBRARY_TESTS_PASSED\n");
 }
 
