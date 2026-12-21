@@ -237,12 +237,18 @@ void App::renderReader(const SystemInfo& sys) {
                  store_.config().autoContextualizer ? "AI:On" : "AI:Off",
                  store_.config().autoContextualizer, IconKind::Sparkle, false, 22, 12);
 
+  int indLeft = ui::drawSystemIndicators(canvas_, fonts_, Canvas::WIDTH - 24, 42, sys, 22);
   std::string meta = "Ch. " + std::to_string(chIdx == 1 && b->id == "master-emissary" ? 7 : (chIdx + 1)) +
-                     " • " + std::to_string(pct) + "% • " + sys.timeStr;
+                     " • " + std::to_string(pct) + "%";
   int metaY = (84 - fonts_.lineHeight(FontStyle::SansRegular, 22)) / 2;
-  fonts_.drawText(canvas_, Canvas::WIDTH - 24, metaY, meta,
-                  {FontStyle::SansRegular, 22, color::INK_MUTED, TextAlign::Right, 400});
-  hits_.add("__quick_settings", {Canvas::WIDTH - 410, 0, 410, 84});
+  int metaRight = indLeft - 18;
+  int metaMaxW = std::max(0, metaRight - 640);
+  if (metaMaxW >= 60) {
+    fonts_.drawText(canvas_, metaRight - metaMaxW, metaY, meta,
+                    {FontStyle::SansRegular, 22, color::INK_MUTED, TextAlign::Right, metaMaxW});
+  }
+  int qsLeft = std::max(632, indLeft - 16);
+  hits_.add("__quick_settings", {qsLeft, 0, Canvas::WIDTH - qsLeft, 84});
 
   if (splitMode_ == 0) {
     int fontPx = store_.config().readerFontSize;

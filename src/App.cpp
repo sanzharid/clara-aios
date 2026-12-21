@@ -4,6 +4,7 @@
 #include "vibe/VibeStudio.h"
 
 #include <algorithm>
+#include <ctime>
 #include <filesystem>
 #include <fstream>
 #include <memory>
@@ -64,6 +65,32 @@ void App::triggerRedraw(RefreshHint hint) {
   if (hint == RefreshHint::FullFlash ||
       (hint == RefreshHint::GrayPartial && pendingHint_ == RefreshHint::FastPartial)) {
     pendingHint_ = hint;
+  }
+}
+
+namespace {
+std::string statusSignature(const SystemInfo& sys) {
+  return sys.timeStr + "|" + std::to_string(sys.batteryPct) + "|" + (sys.charging ? "c" : "-") +
+         "|" + (sys.wifiConnected ? std::to_string(sys.wifiBars) : std::string("off"));
+}
+}  // namespace
+
+void App::refreshStatusBarIfChanged() {
+  if (sleeping_) return;
+  const uint64_t now = platform_.monotonicMs();
+  if (lastStatusCheckMs_ != 0 && now - lastStatusCheckMs_ < 1000) return;
+  lastStatusCheckMs_ = now;
+  // Time zones are whole minutes off UTC, so epoch minutes tick with the clock.
+  const int64_t minute = static_cast<int64_t>(std::time(nullptr)) / 60;
+  if (minute == lastStatusMinute_) return;
+  const bool first = (lastStatusMinute_ < 0);
+  lastStatusMinute_ = minute;
+  if (first) return;
+  const SystemInfo sys = platform_.getSystemInfo(true);
+  if (statusSignature(sys) != statusSig_) {
+    // FastPartial: the panel only refreshes the few changed pixels (no flash),
+    // and such small updates don't count towards the periodic full flash.
+    triggerRedraw(RefreshHint::FastPartial);
   }
 }
 
@@ -369,6 +396,7 @@ void App::render(RefreshHint hint) {
   canvas_.clear(color::WHITE);
   hits_.clear();
   const SystemInfo sys = platform_.getSystemInfo(false);
+  statusSig_ = statusSignature(sys);
 
   if (sleeping_) {
     renderSleepScreen(sys);
@@ -504,6 +532,7 @@ void App::tick() {
     toastMsg_.clear();
     triggerRedraw(RefreshHint::FastPartial);
   }
+  refreshStatusBarIfChanged();
   if (needsRedraw_) {
     render(pendingHint_);
     pendingHint_ = RefreshHint::FastPartial;

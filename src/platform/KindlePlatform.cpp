@@ -1,5 +1,6 @@
 #include "net/OtaUpdater.h"
 #include "platform/Platform.h"
+#include "platform/WifiSignal.h"
 
 #include <arpa/inet.h>
 #include <dirent.h>
@@ -1091,6 +1092,25 @@ SystemInfo KindlePlatform::getSystemInfo(bool forceRefresh) {
     }
   } else {
     info.wifiSsid = "Offline";
+  }
+
+  // Wi-Fi signal strength for the status bar (cheap /proc read first).
+  info.wifiBars = -1;
+  info.wifiRssiDbm = 0;
+  if (info.wifiConnected) {
+    WifiSignalSample sig = parseProcNetWireless(readProcNetWireless(), wifiIface_);
+    if (sig.levelDbm < 0) info.wifiRssiDbm = sig.levelDbm;
+    info.wifiBars = wifiBarsFromSample(sig);
+    if (info.wifiBars < 0) {
+      std::string pollOut;
+      if (runCommandCapture({"wpa_cli", "-i", wifiIface_.c_str(), "signal_poll"}, pollOut, 1500)) {
+        int rssi = parseWpaSignalPollRssi(pollOut);
+        if (rssi < 0) {
+          info.wifiRssiDbm = rssi;
+          info.wifiBars = wifiBarsFromDbm(rssi);
+        }
+      }
+    }
   }
 
   cachedSys_ = info;

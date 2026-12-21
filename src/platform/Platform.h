@@ -58,6 +58,9 @@ struct SystemInfo {
   bool frontlightOn = true;
   std::string timeStr = "11:34 AM";
   std::string dateStr = "Fri, Dec 18";
+  // Wi-Fi signal strength: 0..4 bars, -1 when unknown (or not connected).
+  int wifiBars = -1;
+  int wifiRssiDbm = 0;  // negative dBm when known, 0 otherwise
 };
 
 class Platform {
