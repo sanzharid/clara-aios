@@ -1,9 +1,27 @@
 #pragma once
 
+#include <cstddef>
 #include <string>
 #include <vector>
 
 namespace clara {
+
+inline constexpr int kReaderFontSizes[] = {22, 26, 30, 34, 38, 44, 50, 58, 66, 76};
+inline constexpr int kReaderLineSpacings[] = {100, 110, 120, 130, 140, 150, 165, 180};
+inline constexpr int kReaderMargins[] = {24, 40, 56, 80, 104, 132, 164};
+
+// The neighbour of the closest listed value; stays put at either end.
+template <size_t N>
+int stepSetting(const int (&values)[N], int current, int delta) {
+  int best = 0;
+  for (int i = 1; i < static_cast<int>(N); ++i) {
+    const int a = values[i] > current ? values[i] - current : current - values[i];
+    const int b = values[best] > current ? values[best] - current : current - values[best];
+    if (a < b) best = i;
+  }
+  const int next = best + delta;
+  return values[next < 0 ? 0 : next >= static_cast<int>(N) ? static_cast<int>(N) - 1 : next];
+}
 
 struct ClaraConfig {
   std::string aiMode = "offline";           // "offline" | "gemini"
@@ -16,7 +34,11 @@ struct ClaraConfig {
   float temperature = 0.3f;
   int contextWindow = 4096;
   std::string refreshProfile = "balanced";  // "balanced" | "fast" | "quality"
-  int readerFontSize = 38;                  // 30, 34, 38, 44, 50 px
+  int readerFontSize = 38;                  // one of kReaderFontSizes, px
+  int readerLineSpacing = 130;              // % of the font's own line height
+  int readerMargin = 56;                    // left and right page margin, px
+  bool readerJustify = true;
+  bool readerDarkPage = false;
   int uiFontScalePct = 120;                 // 100, 110, 120, 130, 145 %
   std::string uiFontFamily = "Noto Sans";
   std::string readerFontFamily = "Noto Serif";

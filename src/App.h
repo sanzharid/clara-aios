@@ -5,6 +5,7 @@
 #include "core/DataStore.h"
 #include "gfx/Canvas.h"
 #include "gfx/FontEngine.h"
+#include "gfx/PageLayout.h"
 #include "net/FileDropServer.h"
 #include "net/OpdsClient.h"
 #include "net/OtaUpdater.h"
@@ -59,7 +60,7 @@ class App {
                     std::function<void(const std::string&)> onSubmit,
                     bool urlMode = false);
   void showToast(const std::string& msg);
-  std::string currentReadingPassage() const;
+  std::string currentReadingPassage();
 
  private:
   Platform& platform_;
@@ -117,13 +118,21 @@ class App {
   SynthesisResult activeSynthesis_;
   bool hasSynthesis_ = false;
   bool deepenedSynthesis_ = false;
-  std::vector<PaginatedPage> cachedPages_;
-  std::string cachedBookId_;
-  int cachedChapter_ = -1;
-  int cachedSplitMode_ = -1;
-  int cachedFontSize_ = -1;
-  bool cachedAutoCtx_ = false;
-  std::string cachedReaderFont_;
+  std::vector<ReaderPage> readerPages_;  // the current chapter, laid out
+  std::string readerPagesKey_;           // book, chapter and settings they were made for
+
+  enum class ReaderPanel { None, Menu, Text, Contents };
+  ReaderPanel readerPanel_ = ReaderPanel::None;
+  bool contentsShowBookmarks_ = false;
+  int contentsPage_ = 0;
+  float scrubPct_ = -1.0f;        // progress slider position while a finger drags it
+  int readerReturnChapter_ = -1;  // place before the last jump, -1 for none
+  uint32_t readerReturnOffset_ = 0;
+  bool readerHintShown_ = false;
+  std::string readerImageKey_;    // last decoded picture
+  std::vector<uint8_t> readerImage_;
+  int readerImageW_ = 0;
+  int readerImageH_ = 0;
 
   bool mangaHudVisible_ = false;
   bool mangaRtl_ = true;
@@ -203,6 +212,12 @@ class App {
 
   void renderWorkspace(const SystemInfo& sys);
   void renderReader(const SystemInfo& sys);
+  void renderReaderPage(const BookEntry& b, const SystemInfo& sys);
+  void renderReaderSplit(const BookEntry& b, const SystemInfo& sys);
+  void renderReaderMenu(const BookEntry& b, const SystemInfo& sys);
+  void renderReaderTextPanel();
+  void renderReaderContents(const BookEntry& b);
+  void drawReaderImage(const BookEntry& b, const LayoutImage& img, int x, int y);
   void renderMangaReader(const BookEntry& b, const SystemInfo& sys);
   void renderKnowledgeGraph(const SystemInfo& sys);
   void renderFlashcards(const SystemInfo& sys);
@@ -239,6 +254,14 @@ class App {
 
   bool handleHit(const std::string& id, int x, int y);
   bool handleOverlayHit(const std::string& id, int x, int y);
+  bool handleReaderHit(const std::string& id, int x);
+  bool handleReaderGesture(const InputEvent& ev);
+  void turnReaderPage(BookEntry& b, int delta);
+  void goToReaderPlace(BookEntry& b, int chapter, uint32_t offset, bool rememberReturn);
+  void afterReaderMove(BookEntry& b);
+  bool toggleReaderBookmark(BookEntry& b);
+  int readerContentsRows(const BookEntry& b) const;
+  int readerPageIndex(const BookEntry& b) const { return pageForOffset(readerPages_, b.currentOffset); }
   void ensureReaderPagination();
   bool ensureMangaPageLoaded(const BookEntry& b);
   void refreshDirListing();
@@ -247,6 +270,7 @@ class App {
   void stepReaderFontSize(int delta);
   void stepUiFontScale(int delta, bool wrap = false);
   void cycleUiFontFamily();
+  void stepReaderFontFamily(int delta);
   void cycleReaderFontFamily();
   void toggleBookAiContext();
   void enterSleepMode();

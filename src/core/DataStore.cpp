@@ -213,7 +213,11 @@ void DataStore::loadConfig() {
   config_.temperature = doc["temperature"] | 0.3f;
   config_.contextWindow = doc["contextWindow"] | 4096;
   config_.refreshProfile = doc["refreshProfile"] | "balanced";
-  config_.readerFontSize = std::clamp(doc["readerFontSize"] | 38, 30, 50);
+  config_.readerFontSize = std::clamp(doc["readerFontSize"] | 38, 22, 76);
+  config_.readerLineSpacing = std::clamp(doc["readerLineSpacing"] | 130, 100, 180);
+  config_.readerMargin = std::clamp(doc["readerMargin"] | 56, 24, 164);
+  config_.readerJustify = doc["readerJustify"] | true;
+  config_.readerDarkPage = doc["readerDarkPage"] | false;
   config_.uiFontScalePct = std::clamp(doc["uiFontScalePct"] | 120, 100, 145);
   config_.uiFontFamily = doc["uiFontFamily"] | "Noto Sans";
   config_.readerFontFamily = doc["readerFontFamily"] | "Noto Serif";
@@ -235,6 +239,10 @@ void DataStore::saveConfig() {
   doc["contextWindow"] = config_.contextWindow;
   doc["refreshProfile"] = config_.refreshProfile;
   doc["readerFontSize"] = config_.readerFontSize;
+  doc["readerLineSpacing"] = config_.readerLineSpacing;
+  doc["readerMargin"] = config_.readerMargin;
+  doc["readerJustify"] = config_.readerJustify;
+  doc["readerDarkPage"] = config_.readerDarkPage;
   doc["uiFontScalePct"] = config_.uiFontScalePct;
   doc["uiFontFamily"] = config_.uiFontFamily;
   doc["readerFontFamily"] = config_.readerFontFamily;

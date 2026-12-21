@@ -63,6 +63,8 @@ class FontEngine {
   int uiScalePct() const { return uiScalePct_; }
 
   int lineHeight(FontStyle style, int sizePx) const;
+  int ascent(FontStyle style, int sizePx) const;  // top of the line box to the baseline
+  int glyphAdvance(FontStyle style, int sizePx, uint32_t cp) const;
   int measureText(const std::string& text, FontStyle style, int sizePx) const;
   std::string truncateWithEllipsis(const std::string& text, FontStyle style, int sizePx, int maxWidth) const;
 

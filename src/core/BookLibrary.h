@@ -1,8 +1,9 @@
 #pragma once
 
-#include "gfx/FontEngine.h"
+#include "core/BookMarkup.h"
 
 #include <cstdint>
+#include <map>
 #include <string>
 #include <vector>
 
@@ -12,6 +13,21 @@ struct BookChapter {
   std::string title;
   std::string href;
   std::string text;
+  std::vector<TextBlock> blocks;
+  std::vector<TextSpan> spans;
+};
+
+struct TocEntry {
+  std::string title;
+  int depth = 0;
+  int chapter = 0;
+  uint32_t offset = 0;
+};
+
+struct Bookmark {
+  int chapter = 0;
+  uint32_t offset = 0;
+  std::string snippet;
 };
 
 struct BookEntry {
@@ -23,16 +39,24 @@ struct BookEntry {
   bool isImageBook = false;
   bool loaded = false;
   int currentChapter = 0;
-  int currentPage = 0;
+  int currentPage = 0;          // image books; for text books it follows from currentOffset
+  uint32_t currentOffset = 0;   // place in the chapter text, independent of font settings
+  int legacyPage = -1;          // page number saved by versions that didn't store an offset
   float progressPct = 0.0f;
   std::vector<BookChapter> chapters;
+  std::vector<TocEntry> toc;
+  std::vector<size_t> chapterStarts;                     // running text size, one more than chapters
+  std::vector<Bookmark> bookmarks;                       // in reading order
+  std::map<std::string, std::string> embeddedImages;     // FB2 pictures by id
   std::vector<std::string> imageEntries;                 // for CBZ/ZIP/IMG
   std::vector<std::pair<size_t, size_t>> pdfJpegRanges;  // offset, len for scanned PDF
 };
 
-struct PaginatedPage {
-  std::vector<std::string> lines;
-};
+// Reading progress (0..100) at a place in a text book, and back.
+float bookPercentAt(const BookEntry& book, int chapter, size_t offset);
+void bookPlaceAt(const BookEntry& book, float percent, int& chapter, uint32_t& offset);
+// The contents entry a place belongs to, or -1 before the first one.
+int tocIndexAt(const BookEntry& book, int chapter, size_t offset);
 
 class BookLibrary {
  public:
@@ -48,17 +72,28 @@ class BookLibrary {
   bool decodeMangaPage(const BookEntry& book, int pageIdx,
                        std::vector<uint8_t>& grayOut, int& wOut, int& hOut) const;
 
-  std::vector<PaginatedPage> paginateChapter(const BookChapter& ch, const FontEngine& fonts,
-                                             int widthPx, int heightPx, int fontSizePx) const;
+  // Size and pixels of a picture inside an EPUB, FB2 or HTML book.
+  bool imageSize(const BookEntry& book, const std::string& source, int& w, int& h) const;
+  bool decodeBookImage(const BookEntry& book, const std::string& source,
+                       std::vector<uint8_t>& grayOut, int& wOut, int& hOut) const;
+
   void saveProgress();
+  const std::string& lastBookId() const { return lastBookId_; }
+  void setLastBookId(const std::string& id) { lastBookId_ = id; }
 
  private:
   std::string dataDir_;
   std::string booksDir_;
   std::vector<BookEntry> books_;
   bool includeSampleBook_ = true;
+  std::string lastBookId_;
+  mutable std::map<std::string, std::pair<int, int>> imageSizes_;
 
+  bool loadContent(BookEntry& book);
+  void finalizeBook(BookEntry& book);
+  bool readBookImage(const BookEntry& book, const std::string& source, std::string& out) const;
   void seedBuiltinBook();
+  void scanBooksDir();
   void loadProgress();
   bool loadEpub(BookEntry& book);
   bool loadCbzOrZip(BookEntry& book);

@@ -343,6 +343,16 @@ const FontEngine::CachedGlyph& FontEngine::getGlyph(FontStyle style, int sizePx,
   return cache_.emplace(key, std::move(g)).first->second;
 }
 
+int FontEngine::ascent(FontStyle style, int sizePx) const {
+  const auto& face = faceFor(style);
+  const int eff = effectiveSize(style, sizePx);
+  return face.loaded ? static_cast<int>(std::round(face.ascent * scaleFor(face, eff))) : eff;
+}
+
+int FontEngine::glyphAdvance(FontStyle style, int sizePx, uint32_t cp) const {
+  return getGlyph(style, sizePx, cp).advance;
+}
+
 int FontEngine::measureText(const std::string& text, FontStyle style, int sizePx) const {
   const char* p = text.data();
   const char* end = p + text.size();

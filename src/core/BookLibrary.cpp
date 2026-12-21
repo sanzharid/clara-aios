@@ -88,114 +88,7 @@ bool readFileBytes(const std::string& path, std::string& out) {
   return true;
 }
 
-std::string decodeEntities(const std::string& in) {
-  std::string out;
-  out.reserve(in.size());
-  for (size_t i = 0; i < in.size(); ++i) {
-    if (in[i] == '&') {
-      size_t semi = in.find(';', i + 1);
-      if (semi != std::string::npos && semi - i <= 10) {
-        std::string ent = in.substr(i + 1, semi - i - 1);
-        if (ent == "amp") { out.push_back('&'); i = semi; continue; }
-        if (ent == "lt") { out.push_back('<'); i = semi; continue; }
-        if (ent == "gt") { out.push_back('>'); i = semi; continue; }
-        if (ent == "quot") { out.push_back('"'); i = semi; continue; }
-        if (ent == "apos" || ent == "#39") { out.push_back('\''); i = semi; continue; }
-        if (ent == "nbsp") { out.push_back(' '); i = semi; continue; }
-        if (ent == "mdash" || ent == "#8212") { out += "—"; i = semi; continue; }
-        if (ent == "ndash" || ent == "#8211") { out += "–"; i = semi; continue; }
-        if (ent == "rsquo" || ent == "#8217") { out.push_back('\''); i = semi; continue; }
-        if (ent == "lsquo" || ent == "#8216") { out.push_back('\''); i = semi; continue; }
-        if (ent == "rdquo" || ent == "#8221") { out.push_back('"'); i = semi; continue; }
-        if (ent == "ldquo" || ent == "#8220") { out.push_back('"'); i = semi; continue; }
-        if (ent == "hellip" || ent == "#8230") { out += "..."; i = semi; continue; }
-        if (!ent.empty() && ent[0] == '#') {
-          unsigned long code = 0;
-          if (ent.size() > 1 && (ent[1] == 'x' || ent[1] == 'X')) {
-            code = std::strtoul(ent.c_str() + 2, nullptr, 16);
-          } else {
-            code = std::strtoul(ent.c_str() + 1, nullptr, 10);
-          }
-          if (code >= 32 && code < 127) {
-            out.push_back(static_cast<char>(code));
-            i = semi;
-            continue;
-          }
-        }
-      }
-    }
-    out.push_back(in[i]);
-  }
-  return out;
-}
-
-std::string stripHtmlToText(const std::string& html) {
-  std::string out;
-  out.reserve(html.size() / 2);
-  bool inTag = false;
-  bool skipTag = false;
-  std::string tagBuf;
-  bool lastWasSpace = true;
-
-  for (size_t i = 0; i < html.size(); ++i) {
-    char c = html[i];
-    if (c == '<') {
-      inTag = true;
-      tagBuf.clear();
-      continue;
-    }
-    if (inTag) {
-      if (c == '>') {
-        inTag = false;
-        std::string t = toLower(trim(tagBuf));
-        if (t.rfind("script", 0) == 0 || t.rfind("style", 0) == 0 || t.rfind("head", 0) == 0 ||
-            t.rfind("binary", 0) == 0) {
-          skipTag = true;
-        } else if (t.rfind("/script", 0) == 0 || t.rfind("/style", 0) == 0 || t.rfind("/head", 0) == 0 ||
-                   t.rfind("/binary", 0) == 0) {
-          skipTag = false;
-        } else if (!skipTag) {
-          if (t.rfind("p", 0) == 0 || t.rfind("/p", 0) == 0 ||
-              t.rfind("div", 0) == 0 || t.rfind("/div", 0) == 0 ||
-              t.rfind("br", 0) == 0 || t.rfind("h1", 0) == 0 ||
-              t.rfind("h2", 0) == 0 || t.rfind("h3", 0) == 0 ||
-              t.rfind("/h1", 0) == 0 || t.rfind("/h2", 0) == 0 || t.rfind("/h3", 0) == 0 ||
-              t.rfind("li", 0) == 0 || t.rfind("empty-line", 0) == 0) {
-            if (!out.empty() && out.back() != '\n') {
-              out.push_back('\n');
-              lastWasSpace = true;
-            }
-          }
-        }
-      } else if (tagBuf.size() < 48) {
-        tagBuf.push_back(c);
-      }
-      continue;
-    }
-    if (skipTag) continue;
-    if (c == '\r' || c == '\n' || c == '\t' || c == ' ') {
-      if (!lastWasSpace) {
-        out.push_back(' ');
-        lastWasSpace = true;
-      }
-    } else {
-      out.push_back(c);
-      lastWasSpace = false;
-    }
-  }
-
-  std::string decoded = decodeEntities(out);
-  std::string clean;
-  std::istringstream iss(decoded);
-  std::string line;
-  while (std::getline(iss, line)) {
-    std::string tr = trim(line);
-    if (tr.empty()) continue;
-    if (!clean.empty()) clean += "\n\n";
-    clean += tr;
-  }
-  return clean;
-}
+std::string stripHtmlToText(const std::string& html) { return parseMarkup(html, {}).text; }
 
 std::string extractXmlAttr(const std::string& tag, const std::string& attrName) {
   std::string key = attrName + "=";
@@ -224,7 +117,7 @@ std::string extractTagInner(const std::string& xml, const std::string& tagSuffix
     if (endsWith(toLower(name), toLower(tagSuffix))) {
       size_t closeLt = xml.find("</", gt + 1);
       if (closeLt != std::string::npos) {
-        return trim(decodeEntities(stripHtmlToText(xml.substr(gt + 1, closeLt - (gt + 1)))));
+        return trim(stripHtmlToText(xml.substr(gt + 1, closeLt - (gt + 1))));
       }
     }
     pos = gt + 1;
@@ -267,7 +160,7 @@ bool readZipEntry(mz_zip_archive& zip, const std::string& targetPath, std::strin
 std::vector<BookChapter> splitIntoChapters(const std::string& text, const std::string& prefix = "Section") {
   std::vector<BookChapter> out;
   if (text.empty()) {
-    out.push_back({prefix + " 1", "", "(Empty document)"});
+    out.push_back({prefix + " 1", "", "(Empty document)", {}, {}});
     return out;
   }
   size_t pos = 0;
@@ -278,11 +171,79 @@ std::vector<BookChapter> splitIntoChapters(const std::string& text, const std::s
       size_t nl = text.find("\n\n", end);
       if (nl != std::string::npos && nl - pos < 12000) end = nl;
     }
-    out.push_back({prefix + " " + std::to_string(idx++), "", text.substr(pos, end - pos)});
+    BookChapter ch;
+    ch.title = prefix + " " + std::to_string(idx++);
+    ch.text = text.substr(pos, end - pos);
+    out.push_back(std::move(ch));
     pos = end;
     while (pos < text.size() && (text[pos] == '\n' || text[pos] == '\r')) ++pos;
   }
   return out;
+}
+
+BookChapter chapterFromMarkup(MarkupResult&& m, const std::string& title, const std::string& href) {
+  BookChapter ch;
+  ch.title = title;
+  ch.href = href;
+  ch.text = std::move(m.text);
+  ch.blocks = std::move(m.blocks);
+  ch.spans = std::move(m.spans);
+  return ch;
+}
+
+BookChapter messageChapter(const std::string& title, const std::string& message) {
+  BookChapter ch;
+  ch.title = title;
+  ch.text = message;
+  return ch;
+}
+
+std::string blockText(const BookChapter& ch, const TextBlock& b, size_t maxBytes = 120) {
+  std::string t = ch.text.substr(b.start, b.end - b.start);
+  std::replace(t.begin(), t.end(), '\n', ' ');
+  if (t.size() > maxBytes) {
+    t.resize(maxBytes);
+    while (!t.empty() && (static_cast<unsigned char>(t.back()) & 0xC0) == 0x80) t.pop_back();
+    if (!t.empty()) t.pop_back();
+    t += "...";
+  }
+  return t;
+}
+
+// Contents for books without their own: every heading of levels 1-3.
+void addHeadingsToToc(BookEntry& book, int chapterIdx) {
+  const BookChapter& ch = book.chapters[static_cast<size_t>(chapterIdx)];
+  for (const auto& b : ch.blocks) {
+    if (b.kind == BlockKind::Heading && b.level <= 3) {
+      book.toc.push_back({blockText(ch, b), std::max(0, b.level - 1), chapterIdx, b.start});
+    }
+  }
+}
+
+// Splits "dir/file.xhtml#anchor" (relative to baseDir) into an archive path and an anchor.
+std::string resolveHref(const std::string& baseDir, const std::string& href, std::string& anchor) {
+  size_t hash = href.find('#');
+  anchor = hash == std::string::npos ? std::string() : urlDecode(href.substr(hash + 1));
+  return normalizeZipPath(baseDir, urlDecode(href.substr(0, hash)));
+}
+
+std::string dirOf(const std::string& path) {
+  size_t slash = path.find_last_of('/');
+  return slash == std::string::npos ? std::string() : path.substr(0, slash);
+}
+
+// The text of an FB2 section's own <title>, on one line.
+std::string extractTitle(const std::string& section) {
+  size_t open = section.find("<title");
+  size_t close = section.find("</title>");
+  if (open == std::string::npos || close == std::string::npos || close < open) return {};
+  std::string t = parseMarkup(section.substr(open, close - open), {}, true).text;
+  std::string out;
+  for (char c : t) {
+    if (c == '\n') c = ' ';
+    if (c != ' ' || (!out.empty() && out.back() != ' ')) out.push_back(c);
+  }
+  return trim(out);
 }
 
 std::string extractPdfStreamText(const std::string& stream) {
@@ -362,7 +323,6 @@ void BookLibrary::init(const std::string& dataDir, const std::string& booksDir) 
   dataDir_ = dataDir;
   booksDir_ = booksDir;
   rescan();
-  loadProgress();
 }
 
 void BookLibrary::seedBuiltinBook() {
@@ -411,13 +371,27 @@ void BookLibrary::seedBuiltinBook() {
        "preserve the sovereignty of the reader."},
   };
 
+  for (auto& ch : master.chapters) {
+    MarkupResult m = parsePlainText(ch.title + "\n\n" + ch.text);
+    m.blocks.front().kind = BlockKind::Heading;
+    m.blocks.front().level = 2;
+    m.blocks.front().align = BlockAlign::Center;
+    m.spans.insert(m.spans.begin(), {m.blocks.front().start, m.blocks.front().end, kSpanBold});
+    ch = chapterFromMarkup(std::move(m), ch.title, ch.href);
+  }
+  finalizeBook(master);
   books_.push_back(std::move(master));
 }
 
 void BookLibrary::rescan() {
   books_.clear();
+  imageSizes_.clear();
   if (includeSampleBook_) seedBuiltinBook();
+  scanBooksDir();
+  loadProgress();
+}
 
+void BookLibrary::scanBooksDir() {
   if (booksDir_.empty()) return;
   std::error_code ec;
   if (!fs::is_directory(booksDir_, ec)) return;
@@ -554,13 +528,13 @@ bool BookLibrary::loadEpub(BookEntry& book) {
   if (!opfTitle.empty()) book.title = opfTitle;
   if (!opfAuthor.empty()) book.author = opfAuthor;
 
-  std::string opfDir;
-  size_t slash = opfPath.find_last_of('/');
-  if (slash != std::string::npos) opfDir = opfPath.substr(0, slash);
-
+  const std::string opfDir = dirOf(opfPath);
   std::map<std::string, std::string> manifest;
+  std::vector<std::string> cssPaths;
+  std::string navPath, ncxPath;
   std::vector<std::string> spineIds;
   size_t pos = 0;
+  std::string anchor;
   while (pos < opfXml.size()) {
     size_t lt = opfXml.find('<', pos);
     if (lt == std::string::npos) break;
@@ -571,7 +545,15 @@ bool BookLibrary::loadEpub(BookEntry& book) {
     if (lowTag.rfind("item ", 0) == 0 || lowTag.rfind("opf:item ", 0) == 0) {
       std::string id = extractXmlAttr(tag, "id");
       std::string href = extractXmlAttr(tag, "href");
-      if (!id.empty() && !href.empty()) manifest[id] = href;
+      if (!id.empty() && !href.empty()) {
+        const std::string path = resolveHref(opfDir, decodeEntities(href), anchor);
+        manifest[id] = path;
+        const std::string type = toLower(markupAttr(tag, "media-type"));
+        if (type == "text/css") cssPaths.push_back(path);
+        if (type == "application/x-dtbncx+xml") ncxPath = path;
+        const std::string props = " " + markupAttr(tag, "properties") + " ";
+        if (props.find(" nav ") != std::string::npos) navPath = path;
+      }
     } else if (lowTag.rfind("itemref ", 0) == 0 || lowTag.rfind("opf:itemref ", 0) == 0) {
       std::string idref = extractXmlAttr(tag, "idref");
       if (!idref.empty()) spineIds.push_back(idref);
@@ -579,27 +561,68 @@ bool BookLibrary::loadEpub(BookEntry& book) {
     pos = gt + 1;
   }
 
+  CssSheet css;
+  for (const auto& path : cssPaths) {
+    std::string sheet;
+    if (readZipEntry(zip, path, sheet)) parseCss(sheet, css);
+  }
+
+  std::vector<TocLink> links;
+  std::string tocDir, tocXml;
+  if (!navPath.empty() && readZipEntry(zip, navPath, tocXml)) {
+    links = parseNavToc(toUtf8(tocXml));
+    tocDir = dirOf(navPath);
+  }
+  if (links.empty() && !ncxPath.empty() && readZipEntry(zip, ncxPath, tocXml)) {
+    links = parseNcxToc(toUtf8(tocXml));
+    tocDir = dirOf(ncxPath);
+  }
+
   book.chapters.clear();
-  int chIdx = 1;
+  book.toc.clear();
+  std::map<std::string, int> chapterByPath;
+  std::vector<std::unordered_map<std::string, uint32_t>> anchors;
   for (const auto& idref : spineIds) {
     auto it = manifest.find(idref);
     if (it == manifest.end()) continue;
-    std::string entryPath = normalizeZipPath(opfDir, it->second);
+    const std::string& entryPath = it->second;
     std::string html;
     if (!readZipEntry(zip, entryPath, html)) continue;
-    std::string text = stripHtmlToText(html);
-    if (text.size() < 24) continue;
-    std::string chTitle = "Section " + std::to_string(chIdx);
-    size_t nl = text.find('\n');
-    if (nl != std::string::npos && nl > 2 && nl < 70) chTitle = text.substr(0, nl);
-    book.chapters.push_back({chTitle, entryPath, std::move(text)});
-    ++chIdx;
-    if (book.chapters.size() >= 60) break;
-  }
+    html = toUtf8(html);
 
+    // A <style> block in the page itself comes on top of the shared stylesheets.
+    CssSheet pageCss;
+    size_t st = html.find("<style");
+    if (st != std::string::npos) {
+      size_t open = html.find('>', st), close = html.find("</style", st);
+      if (open != std::string::npos && close != std::string::npos && open < close) {
+        pageCss = css;
+        parseCss(html.substr(open + 1, close - open - 1), pageCss);
+      }
+    }
+    MarkupResult m = parseMarkup(html, pageCss.empty() ? css : pageCss);
+    if (m.blocks.empty()) continue;
+    const std::string dir = dirOf(entryPath);
+    for (auto& b : m.blocks) {
+      if (b.kind == BlockKind::Image) b.image = resolveHref(dir, b.image, anchor);
+    }
+    chapterByPath.emplace(entryPath, static_cast<int>(book.chapters.size()));
+    anchors.push_back(std::move(m.anchors));
+    book.chapters.push_back(chapterFromMarkup(std::move(m), "", entryPath));
+  }
   mz_zip_reader_end(&zip);
+
+  for (const auto& l : links) {
+    auto it = chapterByPath.find(resolveHref(tocDir, l.href, anchor));
+    if (it == chapterByPath.end()) continue;
+    TocEntry e{l.title, l.depth, it->second, 0};
+    const auto& ids = anchors[static_cast<size_t>(it->second)];
+    auto a = ids.find(anchor);
+    if (!anchor.empty() && a != ids.end()) e.offset = a->second;
+    book.toc.push_back(std::move(e));
+  }
   if (book.chapters.empty()) {
-    book.chapters.push_back({"Document", "", "No readable text sections found in this EPUB."});
+    book.chapters.push_back(messageChapter("Document", "No readable text sections found in this EPUB."));
   }
   book.loaded = true;
   return true;
@@ -630,7 +653,7 @@ bool BookLibrary::loadCbzOrZip(BookEntry& book) {
   book.isImageBook = !book.imageEntries.empty();
   book.loaded = true;
   if (!book.isImageBook) {
-    book.chapters.push_back({"Archive", "", "No supported JPG/PNG/BMP/GIF pages found in archive."});
+    book.chapters.push_back(messageChapter("Archive", "No supported JPG/PNG/BMP/GIF pages found in archive."));
   }
   return book.isImageBook;
 }
@@ -660,6 +683,7 @@ bool BookLibrary::loadFb2(BookEntry& book) {
     readFileBytes(book.path, xml);
   }
   if (xml.empty()) return false;
+  xml = toUtf8(xml);
 
   std::string t = extractTagInner(xml, "book-title");
   if (!t.empty()) book.title = t;
@@ -668,31 +692,91 @@ bool BookLibrary::loadFb2(BookEntry& book) {
   if (!first.empty() || !last.empty()) book.author = trim(first + " " + last);
 
   book.chapters.clear();
-  size_t bodyStart = xml.find("<body");
-  size_t bodyEnd = xml.find("</body>");
-  std::string body = (bodyStart != std::string::npos && bodyEnd != std::string::npos && bodyEnd > bodyStart)
-                         ? xml.substr(bodyStart, bodyEnd - bodyStart)
-                         : xml;
-  size_t pos = 0;
-  int idx = 1;
-  while (pos < body.size()) {
-    size_t sec = body.find("<section", pos);
-    if (sec == std::string::npos) break;
-    size_t secEnd = body.find("</section>", sec);
-    if (secEnd == std::string::npos) break;
-    std::string chunk = body.substr(sec, secEnd - sec);
-    std::string secTitle = extractTagInner(chunk, "title");
-    if (secTitle.empty()) secTitle = "Chapter " + std::to_string(idx);
-    std::string prose = stripHtmlToText(chunk);
-    if (prose.size() > 12) {
-      book.chapters.push_back({secTitle, "", std::move(prose)});
-      ++idx;
+  book.toc.clear();
+  book.embeddedImages.clear();
+
+  // Pictures are stored as base64 after the text.
+  for (size_t p = xml.find("<binary"); p != std::string::npos; p = xml.find("<binary", p)) {
+    size_t gt = xml.find('>', p);
+    size_t end = xml.find("</binary", p);
+    if (gt == std::string::npos || end == std::string::npos || gt > end) break;
+    const std::string id = markupAttr(xml.substr(p + 1, gt - p - 1), "id");
+    if (!id.empty()) book.embeddedImages[id] = decodeBase64(xml.substr(gt + 1, end - gt - 1));
+    p = end;
+  }
+
+  // Every <section> starts a chapter. One that only holds a title ("Part One") is
+  // shown together with the first chapter inside it.
+  std::string carry;
+  std::vector<std::pair<std::string, int>> carryTitles;
+  auto addChunk = [&](const std::string& chunk, int depth) {
+    const std::string title = chunk.compare(0, 8, "<section") == 0 ? extractTitle(chunk) : std::string();
+    if (!title.empty()) carryTitles.push_back({title, std::max(0, depth - 1)});
+    carry += chunk;
+    MarkupResult m = parseMarkup(carry, {}, true);
+    const bool onlyTitles = std::all_of(m.blocks.begin(), m.blocks.end(),
+                                        [](const TextBlock& b) { return b.kind == BlockKind::Heading; });
+    if (onlyTitles) return;
+    carry.clear();
+    const int idx = static_cast<int>(book.chapters.size());
+    size_t from = 0;
+    for (const auto& [name, d] : carryTitles) {
+      uint32_t offset = 0;
+      for (; from < m.blocks.size(); ++from) {
+        if (m.blocks[from].kind != BlockKind::Heading) continue;
+        offset = m.blocks[from].start;
+        // A title can be several lines, each its own paragraph.
+        while (from < m.blocks.size() && m.blocks[from].kind == BlockKind::Heading &&
+               m.blocks[from].start < offset + name.size()) ++from;
+        break;
+      }
+      book.toc.push_back({name, d, idx, offset});
     }
-    pos = secEnd + 10;
-    if (book.chapters.size() >= 80) break;
+    carryTitles.clear();
+    for (auto& b : m.blocks) {
+      if (!b.image.empty() && b.image[0] == '#') b.image.erase(0, 1);
+    }
+    book.chapters.push_back(chapterFromMarkup(std::move(m), "", ""));
+  };
+
+  int bodyIdx = 0;
+  for (size_t p = xml.find("<body"); p != std::string::npos; p = xml.find("<body", p), ++bodyIdx) {
+    size_t end = xml.find("</body>", p);
+    if (end == std::string::npos) end = xml.size();
+    const std::string body = xml.substr(p, end - p);
+    p = end;
+    if (bodyIdx > 0) {  // footnotes
+      MarkupResult m = parseMarkup(body, {}, true);
+      if (m.blocks.empty()) continue;
+      book.toc.push_back({"Notes", 0, static_cast<int>(book.chapters.size()), 0});
+      book.chapters.push_back(chapterFromMarkup(std::move(m), "Notes", ""));
+      continue;
+    }
+    size_t cut = 0, pos = 0;
+    int depth = 0, cutDepth = 0;
+    while (pos < body.size()) {
+      const size_t open = body.find("<section", pos);
+      const size_t close = body.find("</section>", pos);
+      if (open == std::string::npos && close == std::string::npos) break;
+      if (open < close) {
+        addChunk(body.substr(cut, open - cut), cutDepth);
+        cut = open;
+        cutDepth = ++depth;
+        pos = open + 8;
+      } else {
+        depth = std::max(0, depth - 1);
+        pos = close + 10;
+      }
+    }
+    addChunk(body.substr(cut), cutDepth);
+    if (!carry.empty()) {
+      MarkupResult m = parseMarkup(carry, {}, true);
+      if (!m.blocks.empty()) book.chapters.push_back(chapterFromMarkup(std::move(m), "", ""));
+      carry.clear();
+    }
   }
   if (book.chapters.empty()) {
-    book.chapters = splitIntoChapters(stripHtmlToText(body), "Chapter");
+    book.chapters.push_back(chapterFromMarkup(parseMarkup(xml, {}, true), "", ""));
   }
   book.loaded = true;
   return true;
@@ -701,9 +785,13 @@ bool BookLibrary::loadFb2(BookEntry& book) {
 bool BookLibrary::loadHtml(BookEntry& book) {
   std::string html;
   if (!readFileBytes(book.path, html)) return false;
+  html = toUtf8(html);
   std::string t = extractTagInner(html, "title");
   if (!t.empty()) book.title = t;
-  book.chapters = splitIntoChapters(stripHtmlToText(html), "Section");
+  MarkupResult m = parseMarkup(html, {});
+  if (m.blocks.empty()) m = parsePlainText("(Empty document)");
+  book.toc.clear();
+  book.chapters = {chapterFromMarkup(std::move(m), "", "")};
   book.loaded = true;
   return true;
 }
@@ -848,14 +936,152 @@ bool BookLibrary::loadPdf(BookEntry& book) {
 bool BookLibrary::loadPlainText(BookEntry& book) {
   std::string raw;
   if (!readFileBytes(book.path, raw)) return false;
-  if (raw.empty()) raw = "(Empty file)";
-  book.chapters = splitIntoChapters(raw, "Part");
+  // One long text; splitting it would force page breaks in the middle of the story.
+  MarkupResult m = parsePlainText(toUtf8(raw));
+  if (m.blocks.empty()) m = parsePlainText("(Empty file)");
+  book.toc.clear();
+  book.chapters = {chapterFromMarkup(std::move(m), "", "")};
   book.loaded = true;
   return true;
 }
 
 bool BookLibrary::ensureLoaded(BookEntry& book) {
   if (book.loaded && (!book.chapters.empty() || !book.imageEntries.empty())) return true;
+  const bool ok = loadContent(book);
+  if (book.isImageBook) {
+    book.legacyPage = -1;
+  } else {
+    if (book.chapters.empty()) {
+      book.chapters.push_back(messageChapter("Document", "This book could not be opened. The file may be damaged."));
+    }
+    book.loaded = true;
+    finalizeBook(book);
+  }
+  return ok;
+}
+
+void BookLibrary::finalizeBook(BookEntry& book) {
+  book.chapterStarts.assign(1, 0);
+  const bool ownToc = !book.toc.empty();
+  for (size_t i = 0; i < book.chapters.size(); ++i) {
+    BookChapter& ch = book.chapters[i];
+    if (ch.blocks.empty()) {
+      MarkupResult m = parsePlainText(ch.text);
+      ch = chapterFromMarkup(std::move(m), ch.title, ch.href);
+    }
+    book.chapterStarts.push_back(book.chapterStarts.back() + ch.text.size());
+    if (!ownToc) {
+      const size_t before = book.toc.size();
+      addHeadingsToToc(book, static_cast<int>(i));
+      if (book.toc.size() == before && !ch.title.empty()) {
+        book.toc.push_back({ch.title, 0, static_cast<int>(i), 0});
+      }
+    }
+  }
+  std::stable_sort(book.toc.begin(), book.toc.end(), [](const TocEntry& a, const TocEntry& b) {
+    return a.chapter != b.chapter ? a.chapter < b.chapter : a.offset < b.offset;
+  });
+  for (size_t i = 0; i < book.chapters.size(); ++i) {
+    BookChapter& ch = book.chapters[i];
+    if (!ch.title.empty()) continue;
+    const int t = tocIndexAt(book, static_cast<int>(i), ch.text.size());
+    ch.title = t >= 0 ? book.toc[static_cast<size_t>(t)].title : book.title;
+  }
+
+  if (book.legacyPage >= 0) {
+    // Older versions left out near-empty files (covers) and stored a page number.
+    // Find the same file again and land within a page or two.
+    int seen = -1, idx = 0;
+    for (size_t i = 0; i < book.chapters.size() && seen < book.currentChapter; ++i) {
+      if (book.chapters[i].text.size() < 24) continue;
+      ++seen;
+      idx = static_cast<int>(i);
+    }
+    book.currentChapter = idx;
+    book.currentOffset = static_cast<uint32_t>(book.legacyPage) * 900;
+    // Plain text used to be cut into parts of about 8000 bytes.
+    if (book.chapters.size() == 1) book.currentOffset += static_cast<uint32_t>(std::max(0, book.currentChapter)) * 8000;
+    book.legacyPage = -1;
+  }
+  book.currentChapter = std::clamp(book.currentChapter, 0, static_cast<int>(book.chapters.size()) - 1);
+  const size_t len = book.chapters[static_cast<size_t>(book.currentChapter)].text.size();
+  if (book.currentOffset >= len) book.currentOffset = len > 0 ? static_cast<uint32_t>(len) - 1 : 0;
+}
+
+float bookPercentAt(const BookEntry& book, int chapter, size_t offset) {
+  if (book.chapterStarts.empty() || book.chapterStarts.back() == 0) return 0.0f;
+  const size_t ch = std::min(static_cast<size_t>(std::max(0, chapter)), book.chapterStarts.size() - 1);
+  return std::min(100.0f, 100.0f * static_cast<float>(book.chapterStarts[ch] + offset) /
+                              static_cast<float>(book.chapterStarts.back()));
+}
+
+void bookPlaceAt(const BookEntry& book, float percent, int& chapter, uint32_t& offset) {
+  chapter = 0;
+  offset = 0;
+  if (book.chapters.empty() || book.chapterStarts.size() < 2) return;
+  const size_t total = book.chapterStarts.back();
+  const size_t at = std::min(total > 0 ? total - 1 : 0,
+                             static_cast<size_t>(std::clamp(percent, 0.0f, 100.0f) / 100.0 * static_cast<double>(total)));
+  auto it = std::upper_bound(book.chapterStarts.begin(), book.chapterStarts.end(), at);
+  const size_t ch = std::min(book.chapters.size() - 1, static_cast<size_t>(it - book.chapterStarts.begin()) - 1);
+  chapter = static_cast<int>(ch);
+  offset = static_cast<uint32_t>(at - book.chapterStarts[ch]);
+}
+
+int tocIndexAt(const BookEntry& book, int chapter, size_t offset) {
+  int found = -1;
+  for (size_t i = 0; i < book.toc.size(); ++i) {
+    const TocEntry& e = book.toc[i];
+    if (e.chapter > chapter || (e.chapter == chapter && e.offset > offset)) break;
+    found = static_cast<int>(i);
+  }
+  return found;
+}
+
+bool BookLibrary::readBookImage(const BookEntry& book, const std::string& source, std::string& out) const {
+  if (source.empty()) return false;
+  if (book.format == "FB2") {
+    auto it = book.embeddedImages.find(source);
+    if (it == book.embeddedImages.end()) return false;
+    out = it->second;
+    return true;
+  }
+  if (book.format == "HTML") {
+    if (source.find(':') != std::string::npos) return false;
+    return readFileBytes((fs::path(book.path).parent_path() / urlDecode(source)).string(), out);
+  }
+  mz_zip_archive zip{};
+  if (!mz_zip_reader_init_file(&zip, book.path.c_str(), 0)) return false;
+  const bool ok = readZipEntry(zip, source, out);
+  mz_zip_reader_end(&zip);
+  return ok;
+}
+
+bool BookLibrary::imageSize(const BookEntry& book, const std::string& source, int& w, int& h) const {
+  const std::string key = book.id + "|" + source;
+  auto it = imageSizes_.find(key);
+  if (it == imageSizes_.end()) {
+    std::string raw;
+    int iw = 0, ih = 0;
+    if (!readBookImage(book, source, raw) ||
+        !imageDimensions(reinterpret_cast<const uint8_t*>(raw.data()), raw.size(), iw, ih)) {
+      iw = ih = 0;
+    }
+    it = imageSizes_.emplace(key, std::make_pair(iw, ih)).first;
+  }
+  w = it->second.first;
+  h = it->second.second;
+  return w > 0 && h > 0;
+}
+
+bool BookLibrary::decodeBookImage(const BookEntry& book, const std::string& source,
+                                  std::vector<uint8_t>& grayOut, int& wOut, int& hOut) const {
+  std::string raw;
+  return readBookImage(book, source, raw) &&
+         decodeImageToGray(reinterpret_cast<const uint8_t*>(raw.data()), raw.size(), grayOut, wOut, hOut);
+}
+
+bool BookLibrary::loadContent(BookEntry& book) {
   if (book.format == "EPUB" || book.format == "KEPUB") return loadEpub(book);
   if (book.format == "CBZ") return loadCbzOrZip(book);
   if (book.format == "IMG") return loadSingleImage(book);
@@ -895,60 +1121,62 @@ bool BookLibrary::decodeMangaPage(const BookEntry& book, int pageIdx,
   return decodeImageToGray(reinterpret_cast<const uint8_t*>(encoded.data()), encoded.size(), grayOut, wOut, hOut);
 }
 
-std::vector<PaginatedPage> BookLibrary::paginateChapter(const BookChapter& ch, const FontEngine& fonts,
-                                                        int widthPx, int heightPx, int fontSizePx) const {
-  std::vector<PaginatedPage> pages;
-  auto lines = fonts.wrapLines(ch.text, FontStyle::SerifRegular, fontSizePx, widthPx);
-  int step = fonts.lineHeight(FontStyle::SerifRegular, fontSizePx) + 10;
-  int linesPerPage = std::max(4, heightPx / std::max(1, step));
-
-  PaginatedPage cur;
-  for (const auto& l : lines) {
-    if (cur.lines.empty() && l.empty()) continue;
-    cur.lines.push_back(l);
-    if (static_cast<int>(cur.lines.size()) >= linesPerPage) {
-      pages.push_back(std::move(cur));
-      cur = PaginatedPage{};
-    }
-  }
-  if (!cur.lines.empty()) pages.push_back(std::move(cur));
-  if (pages.empty()) pages.push_back({{"(Empty section)"}});
-  return pages;
-}
-
 void BookLibrary::loadProgress() {
-  std::ifstream ifs(fs::path(dataDir_) / "library_state.json", std::ios::binary);
-  if (!ifs) return;
-  std::ostringstream oss;
-  oss << ifs.rdbuf();
+  std::string raw;
+  if (!readFileBytes((fs::path(dataDir_) / "library_state.json").string(), raw)) return;
   JsonDocument doc;
-  if (deserializeJson(doc, oss.str()) != DeserializationError::Ok) return;
-  if (!doc["books"].is<JsonObjectConst>()) return;
+  if (deserializeJson(doc, raw) != DeserializationError::Ok) return;
+  if (doc["lastBook"].is<const char*>()) lastBookId_ = doc["lastBook"].as<std::string>();
   JsonObjectConst obj = doc["books"].as<JsonObjectConst>();
   for (auto& b : books_) {
-    if (obj[b.id].is<JsonObjectConst>()) {
-      b.currentChapter = obj[b.id]["chapter"] | b.currentChapter;
-      b.currentPage = obj[b.id]["page"] | b.currentPage;
-      b.progressPct = obj[b.id]["progress"] | b.progressPct;
+    JsonObjectConst bo = obj[b.id].as<JsonObjectConst>();
+    if (bo.isNull()) continue;
+    b.currentChapter = bo["chapter"] | b.currentChapter;
+    b.currentPage = bo["page"] | b.currentPage;
+    b.progressPct = bo["progress"] | b.progressPct;
+    if (bo["offset"].is<uint32_t>()) b.currentOffset = bo["offset"].as<uint32_t>();
+    else if (!b.loaded) b.legacyPage = b.currentPage;
+    b.bookmarks.clear();
+    for (JsonObjectConst m : bo["bookmarks"].as<JsonArrayConst>()) {
+      b.bookmarks.push_back({m["chapter"] | 0, m["offset"] | 0u, m["text"] | ""});
     }
   }
 }
 
 void BookLibrary::saveProgress() {
+  const fs::path path = fs::path(dataDir_) / "library_state.json";
   JsonDocument doc;
-  JsonObject obj = doc["books"].to<JsonObject>();
+  // Books that are missing right now (moved, or storage not ready) keep their entry.
+  std::string raw;
+  if (readFileBytes(path.string(), raw) && deserializeJson(doc, raw) != DeserializationError::Ok) doc.clear();
+  if (!doc["books"].is<JsonObject>()) doc["books"].to<JsonObject>();
+  if (!lastBookId_.empty()) doc["lastBook"] = lastBookId_;
+  JsonObject obj = doc["books"].as<JsonObject>();
   for (const auto& b : books_) {
     JsonObject bo = obj[b.id].to<JsonObject>();
     bo["chapter"] = b.currentChapter;
-    bo["page"] = b.currentPage;
+    bo["page"] = b.legacyPage >= 0 ? b.legacyPage : b.currentPage;
+    if (b.legacyPage < 0) bo["offset"] = b.currentOffset;
     bo["progress"] = b.progressPct;
+    for (const auto& m : b.bookmarks) {
+      JsonObject mo = bo["bookmarks"].add<JsonObject>();
+      mo["chapter"] = m.chapter;
+      mo["offset"] = m.offset;
+      mo["text"] = m.snippet;
+    }
   }
   std::string out;
-  serializeJsonPretty(doc, out);
+  serializeJson(doc, out);
   std::error_code ec;
   fs::create_directories(fs::path(dataDir_), ec);
-  std::ofstream ofs(fs::path(dataDir_) / "library_state.json", std::ios::binary | std::ios::trunc);
-  ofs.write(out.data(), static_cast<std::streamsize>(out.size()));
+  // Write next to it and swap, so losing power mid-write can't lose every book's place.
+  const fs::path tmp = path.string() + ".tmp";
+  {
+    std::ofstream ofs(tmp, std::ios::binary | std::ios::trunc);
+    ofs.write(out.data(), static_cast<std::streamsize>(out.size()));
+    if (!ofs.flush()) return;
+  }
+  fs::rename(tmp, path, ec);
 }
 
 }  // namespace clara
