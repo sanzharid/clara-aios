@@ -179,6 +179,9 @@ void App::openBook(const std::string& bookId, int chapterIdx) {
     }
     splitMode_ = 0;
     readerReturnChapter_ = -1;
+    readerPanel_ = ReaderPanel::None;
+    searchMark_ = {};
+    readerPageSinceMs_ = platform_.monotonicMs();
     ensureReaderPagination();
     if (!readerHintShown_) {
       readerHintShown_ = true;
@@ -563,6 +566,7 @@ void App::handleEvent(const InputEvent& ev) {
   }
 
   if (ev.type == InputEvent::LongPress) {
+    if (overlay_ == OverlayId::None && startReaderSelection(ev.x, ev.y)) return;
     if (overlay_ == OverlayId::None) {
       const std::string held = hits_.hitTest(ev.x, ev.y);
       if (held.rfind("dock:slot:", 0) == 0) {

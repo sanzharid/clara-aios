@@ -30,6 +30,14 @@ struct Bookmark {
   std::string snippet;
 };
 
+struct Highlight {
+  int chapter = 0;
+  uint32_t start = 0;
+  uint32_t end = 0;
+  std::string text;
+  std::string note;
+};
+
 struct BookEntry {
   std::string id;
   std::string title;
@@ -47,6 +55,9 @@ struct BookEntry {
   std::vector<TocEntry> toc;
   std::vector<size_t> chapterStarts;                     // running text size, one more than chapters
   std::vector<Bookmark> bookmarks;                       // in reading order
+  std::vector<Highlight> highlights;                     // in reading order, never overlapping
+  float paceBytes = 0.0f;                                // text read lately, and how long it took
+  float paceSeconds = 0.0f;
   std::map<std::string, std::string> embeddedImages;     // FB2 pictures by id
   std::vector<std::string> imageEntries;                 // for CBZ/ZIP/IMG
   std::vector<std::pair<size_t, size_t>> pdfJpegRanges;  // offset, len for scanned PDF

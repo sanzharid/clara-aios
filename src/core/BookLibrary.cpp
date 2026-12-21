@@ -1140,6 +1140,12 @@ void BookLibrary::loadProgress() {
     for (JsonObjectConst m : bo["bookmarks"].as<JsonArrayConst>()) {
       b.bookmarks.push_back({m["chapter"] | 0, m["offset"] | 0u, m["text"] | ""});
     }
+    b.highlights.clear();
+    for (JsonObjectConst h : bo["highlights"].as<JsonArrayConst>()) {
+      b.highlights.push_back({h["chapter"] | 0, h["start"] | 0u, h["end"] | 0u, h["text"] | "", h["note"] | ""});
+    }
+    b.paceBytes = bo["paceBytes"] | 0.0f;
+    b.paceSeconds = bo["paceSeconds"] | 0.0f;
   }
 }
 
@@ -1163,6 +1169,18 @@ void BookLibrary::saveProgress() {
       mo["chapter"] = m.chapter;
       mo["offset"] = m.offset;
       mo["text"] = m.snippet;
+    }
+    for (const auto& h : b.highlights) {
+      JsonObject ho = bo["highlights"].add<JsonObject>();
+      ho["chapter"] = h.chapter;
+      ho["start"] = h.start;
+      ho["end"] = h.end;
+      ho["text"] = h.text;
+      if (!h.note.empty()) ho["note"] = h.note;
+    }
+    if (b.paceSeconds > 0.0f) {
+      bo["paceBytes"] = b.paceBytes;
+      bo["paceSeconds"] = b.paceSeconds;
     }
   }
   std::string out;

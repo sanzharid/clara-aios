@@ -103,6 +103,8 @@ def common_sources() -> list[Path]:
         ROOT / "src" / "core" / "DataStore.cpp",
         ROOT / "src" / "core" / "BookLibrary.cpp",
         ROOT / "src" / "core" / "BookMarkup.cpp",
+        ROOT / "src" / "core" / "BookSearch.cpp",
+        ROOT / "src" / "core" / "Dictionary.cpp",
         ROOT / "src" / "core" / "ImageDecoder.cpp",
         ROOT / "src" / "core" / "AiEngine.cpp",
         ROOT / "src" / "net" / "FileDropServer.cpp",
@@ -116,6 +118,7 @@ def common_sources() -> list[Path]:
         ROOT / "src" / "ui" / "Dock.cpp",
         ROOT / "src" / "ui" / "ScreensCore.cpp",
         ROOT / "src" / "ui" / "ScreensReader.cpp",
+        ROOT / "src" / "ui" / "ReaderSelection.cpp",
         ROOT / "src" / "ui" / "ScreensApps.cpp",
         ROOT / "src" / "ui" / "ScreensVibe.cpp",
         ROOT / "src" / "ui" / "Overlays.cpp",
@@ -221,6 +224,8 @@ def build_target(mode: str) -> int:
         if not re.fullmatch(r"\d+(\.\d+){1,3}", version_override):
             raise SystemExit(f"CLARA_VERSION must be dotted numbers, got {version_override!r}")
         common_defs.append(f'-DCLARA_VERSION_STR="{version_override}"')
+    dictionary = ROOT / "assets" / "dictionary" / "wordnet.dict"
+    common_defs.append(f'-DCLARA_DICTIONARY_FILE="{dictionary.as_posix()}"')
     c_flags = [
         *target_flags,
         "-std=gnu11",
@@ -256,7 +261,10 @@ def build_target(mode: str) -> int:
     def compile_one(src: Path) -> tuple[Path, Path, int, str]:
         obj = obj_for(src)
         is_c = src.suffix == ".c"
-        if obj.exists() and obj.stat().st_mtime >= max(src.stat().st_mtime, newest_hdr):
+        newest = max(src.stat().st_mtime, newest_hdr)
+        if src.name == "Dictionary.cpp":
+            newest = max(newest, dictionary.stat().st_mtime)
+        if obj.exists() and obj.stat().st_mtime >= newest:
             return src, obj, 0, ""
         cmd = [
             *zig,

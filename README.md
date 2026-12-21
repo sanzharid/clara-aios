@@ -5,7 +5,7 @@ A native C++20 E-Ink AI OS designed for **1072×1448 @ 300 DPI** grayscale E-Ink
 ## Highlights
 
 - **Fast Native E-Ink Reader & Workspace:** EPUB, KEPUB, CBZ, FB2, RTF, HTML, and PDF support with crisp typography, split-screen AI synthesis, Knowledge Graph, SM-2 Flashcards, Markdown Notebook, and Command Palette.
-- **Reading:** Full-screen pages with the book's own formatting, pictures and table of contents. Tap the sides to turn pages, the middle for the menu (contents, bookmarks, progress slider, text settings), the top right corner to bookmark; swipe up or down along the left edge for brightness.
+- **Reading:** Full-screen pages with the book's own formatting, pictures and table of contents. Tap the sides to turn pages, the middle for the menu (contents, bookmarks, progress slider, text settings), the top right corner to bookmark; swipe up or down along the left edge for brightness. Hold a word for its definition, and drag to select more text to highlight, add a note, search or ask the AI. The offline English dictionary is made from [WordNet](assets/dictionary/LICENSE-WordNet.txt).
 - **Clara Vibe Studio (Lua 5.4.7 Sandbox):** Build and refine custom native E-Ink apps directly on-device or from the `:8080/studio` companion web UI.
   - Sandboxed Lua 5.4.7 runtime with a 600k instruction watchdog.
   - Swiss/Braun E-Ink UI & vector SDK (`card`, `button`, `pill`, `badge`, `kpi`, `sparkline`, `bar_chart`, `radar_scope`, `aircraft_icon`, `arrow`, `geocode`, `haversine_km`, `json_decode`/`json_encode`, `http_get`/`http_post_json`).
