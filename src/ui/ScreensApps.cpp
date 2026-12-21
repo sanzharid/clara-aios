@@ -69,7 +69,7 @@ void App::renderLibrary(const SystemInfo& sys) {
     ui::drawButton(canvas_, fonts_, hits_, "lib:next", Canvas::WIDTH - 232, 1206, 200, 76, "Next >", false, IconKind::ChevronRight, false, 24, 14);
   }
 
-  ui::drawBottomDock(canvas_, fonts_, hits_, ScreenId::Library);
+  drawDock(ScreenId::Library);
 }
 
 void App::renderCopilot(const SystemInfo& sys) {
@@ -115,7 +115,7 @@ void App::renderCopilot(const SystemInfo& sys) {
   ui::drawButton(canvas_, fonts_, hits_, "cop:save_last", 776, btnY, 264, 90,
                  "Save Note", false, IconKind::Notebook, false, 24, 18);
 
-  ui::drawBottomDock(canvas_, fonts_, hits_, ScreenId::Copilot);
+  drawDock(ScreenId::Copilot);
 }
 
 void App::renderNotebook(const SystemInfo& sys) {
@@ -193,7 +193,7 @@ void App::renderNotebook(const SystemInfo& sys) {
                            {FontStyle::SansRegular, 26, color::INK_MUTED, TextAlign::Center, 0, 10});
   }
 
-  ui::drawBottomDock(canvas_, fonts_, hits_, ScreenId::Notebook);
+  drawDock(ScreenId::Notebook);
 }
 
 void App::renderAudioPods(const SystemInfo& sys) {
@@ -250,7 +250,7 @@ void App::renderAudioPods(const SystemInfo& sys) {
                    "Delete", false, IconKind::Close, false, 23, 16);
   }
 
-  ui::drawBottomDock(canvas_, fonts_, hits_, ScreenId::AudioPods);
+  drawDock(ScreenId::AudioPods);
 }
 
 void App::renderFileWorkspace(const SystemInfo& sys) {
@@ -291,7 +291,7 @@ void App::renderFileWorkspace(const SystemInfo& sys) {
     ui::drawButton(canvas_, fonts_, hits_, "file:next", Canvas::WIDTH - 242, 1204, 210, 76, "Next >", false, IconKind::ChevronRight, false, 24, 14);
   }
 
-  ui::drawBottomDock(canvas_, fonts_, hits_, ScreenId::FileWorkspace);
+  drawDock(ScreenId::FileWorkspace);
 }
 
 void App::renderAdvancedSettings(const SystemInfo& sys) {
@@ -329,6 +329,7 @@ void App::renderAdvancedSettings(const SystemInfo& sys) {
                     store_.config().autoContextualizer ? "Turn Off" : "Turn On", store_.config().autoContextualizer);
     drawSettingCard("adv:time", "Time & Time Zone",
                     sys.timeStr + "  •  " + timeZoneLabel(), "Set");
+    drawSettingCard("adv:dock", "Bottom Bar", "Or hold any button in the bar to change it", "Edit");
     drawSettingCard("adv:clear_demo", "Clear Generated & Demo Data",
                     "Deletes notes, transcript, graph & cards",
                     confirmClearDemo_ ? "Confirm?" : "Clear", confirmClearDemo_);
@@ -372,7 +373,7 @@ void App::renderAdvancedSettings(const SystemInfo& sys) {
     drawSettingCard("adv:sleep", "Suspend / Sleep Device", "Turns frontlight off and suspends RAM", "Sleep");
   }
 
-  ui::drawBottomDock(canvas_, fonts_, hits_, ScreenId::DaemonConsole);
+  drawDock(ScreenId::DaemonConsole);
 }
 
 void App::renderLogConsole(const SystemInfo& sys) {
@@ -409,7 +410,7 @@ void App::renderLogConsole(const SystemInfo& sys) {
   ui::drawButton(canvas_, fonts_, hits_, "log:up", 32, 1192, 240, 88, "Scroll Up", false, IconKind::ChevronUp, false, 24, 16);
   ui::drawButton(canvas_, fonts_, hits_, "log:down", 292, 1192, 240, 88, "Scroll Down", false, IconKind::ChevronDown, false, 24, 16);
 
-  ui::drawBottomDock(canvas_, fonts_, hits_, ScreenId::DaemonConsole);
+  drawDock(ScreenId::DaemonConsole);
 }
 
 void App::renderTransfer(const SystemInfo& sys) {
@@ -492,7 +493,7 @@ void App::renderTransfer(const SystemInfo& sys) {
     ui::drawButton(canvas_, fonts_, hits_, "xfer:opds_next", cardX + cardW - 204, 1212, 180, 62, "Next >", false, IconKind::ChevronRight, false, 22, 12);
   }
 
-  ui::drawBottomDock(canvas_, fonts_, hits_, ScreenId::Workspace);
+  drawDock(ScreenId::Workspace);
 }
 
 void App::renderBrowser(const SystemInfo& sys) {
@@ -587,7 +588,7 @@ void App::renderBrowser(const SystemInfo& sys) {
     ui::drawButton(canvas_, fonts_, hits_, "web:next", 870, barY, 170, 86, "Next >", false, IconKind::ChevronRight, false, 24, 14);
   }
 
-  ui::drawBottomDock(canvas_, fonts_, hits_, ScreenId::Workspace);
+  drawDock(ScreenId::Workspace);
 }
 
 }  // namespace clara

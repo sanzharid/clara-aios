@@ -102,6 +102,10 @@ class App {
   uint64_t lastStatusCheckMs_ = 0;
   void refreshStatusBarIfChanged();
 
+  // Bottom bar editor
+  int dockEditSlot_ = 0;
+  int dockEditPage_ = 0;
+
   // Time menu
   int timeZonePage_ = 0;
 
@@ -194,6 +198,7 @@ class App {
 
   // Vibe Studio state
   std::vector<VibeAppSummary> vibeApps_;
+  int vibePage_ = 0;
   std::string activeVibeAppId_;
   VibeAppManifest setupManifest_;
   std::map<std::string, std::string> setupConfigDraft_;
@@ -251,6 +256,16 @@ class App {
   void syncClockFromInternet();
   std::string timeZoneLabel() const;
   void renderKeyboard();
+
+  // Bottom bar (ui/Dock.cpp)
+  ui::DockTab dockTab(const std::string& shortcut) const;
+  // Highlights the shortcut for the current screen, or else for parent.
+  void drawDock(ScreenId parent);
+  void openDockShortcut(int slot);
+  void openDockEditor(int slot);
+  void assignDockSlot(const std::string& shortcut);
+  void renderDockEditor();
+  bool handleDockEditorHit(const std::string& id);
 
   bool handleHit(const std::string& id, int x, int y);
   bool handleOverlayHit(const std::string& id, int x, int y);

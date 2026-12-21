@@ -102,40 +102,37 @@ int drawSystemIndicators(Canvas& canvas, const FontEngine& fonts, int rightX, in
 }
 
 void drawBottomDock(Canvas& canvas, const FontEngine& fonts, UiRegistry& hits,
-                    ScreenId activeScreen) {
+                    const std::vector<DockTab>& tabs, int activeIdx) {
   const int dockH = 136;
   const int dockY = Canvas::HEIGHT - dockH;
   canvas.fillRect(0, dockY, Canvas::WIDTH, dockH, color::WHITE);
   canvas.drawLine(24, dockY, Canvas::WIDTH - 24, dockY, color::BORDER_LIGHT, 2);
+  if (tabs.empty()) return;
 
-  struct DockTab {
-    const char* id;
-    const char* label;
-    IconKind icon;
-    ScreenId screen;
-  };
-  static constexpr DockTab kTabs[5] = {
-      {"dock:library", "Library", IconKind::Book, ScreenId::Library},
-      {"dock:copilot", "AI Copilot", IconKind::Sparkle, ScreenId::Copilot},
-      {"dock:knowledge", "Knowledge", IconKind::Graph, ScreenId::KnowledgeGraph},
-      {"dock:workspace", "Workspace", IconKind::Workspace, ScreenId::Workspace},
-      {"dock:controls", "Controls", IconKind::Gear, ScreenId::DaemonConsole},
-  };
-
-  int tabW = (Canvas::WIDTH - 48) / 5;
-  for (int i = 0; i < 5; ++i) {
-    int tx = 24 + i * tabW;
-    bool active = (activeScreen == kTabs[i].screen);
+  const int count = static_cast<int>(tabs.size());
+  const int tabW = (Canvas::WIDTH - 48) / count;
+  for (int i = 0; i < count; ++i) {
+    const DockTab& tab = tabs[static_cast<size_t>(i)];
+    const int tx = 24 + i * tabW;
+    const int cx = tx + tabW / 2;
+    const bool active = (i == activeIdx);
+    const uint8_t ink = active ? color::BLACK : color::INK_MUTED;
     if (active) {
       canvas.fillRoundedRect(tx + 10, dockY + 10, tabW - 20, 114, 18, color::SURFACE);
-      canvas.fillRect(tx + tabW / 2 - 28, dockY + 2, 56, 5, color::BLACK);
+      canvas.fillRect(cx - 28, dockY + 2, 56, 5, color::BLACK);
     }
-    canvas.drawIcon(kTabs[i].icon, tx + tabW / 2, dockY + 42, 42,
-                    active ? color::BLACK : color::INK_MUTED, active);
-    fonts.drawText(canvas, tx + 5, dockY + 82, kTabs[i].label,
+    if (tab.initial.empty()) {
+      canvas.drawIcon(tab.icon, cx, dockY + 42, 42, ink, active);
+    } else {
+      canvas.drawRoundedRect(cx - 21, dockY + 21, 42, 42, 10, ink, 2);
+      const int lh = fonts.lineHeight(FontStyle::SansBold, 24);
+      fonts.drawText(canvas, cx - 21, dockY + 42 - lh / 2, tab.initial,
+                     {FontStyle::SansBold, 24, ink, TextAlign::Center, 42});
+    }
+    fonts.drawText(canvas, tx + 5, dockY + 82, tab.label,
                    {active ? FontStyle::SansBold : FontStyle::SansRegular, 23,
-                    active ? color::BLACK : color::INK_MUTED, TextAlign::Center, tabW - 10});
-    hits.add(kTabs[i].id, {tx, dockY, tabW, dockH});
+                    ink, TextAlign::Center, tabW - 10});
+    hits.add("dock:slot:" + std::to_string(i), {tx, dockY, tabW, dockH});
   }
 }
 

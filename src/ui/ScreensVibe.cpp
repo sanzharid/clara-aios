@@ -87,13 +87,16 @@ void App::renderVibeStudio(const SystemInfo& sys) {
     fonts_.drawText(canvas_, pad + 24, startY + 76, "No apps yet. Tap 'Vibe Code New App' to build your first.",
                     {FontStyle::SansRegular, 24, color::INK_MUTED, TextAlign::Center, cardW - 48});
   } else {
-    for (size_t i = 0; i < vibeApps_.size() && i < 6; ++i) {
-      const auto& a = vibeApps_[i];
-      int col = static_cast<int>(i % 2);
-      int row = static_cast<int>(i / 2);
+    const int total = static_cast<int>(vibeApps_.size());
+    const int perPage = 4;
+    const int pages = (total + perPage - 1) / perPage;
+    vibePage_ = std::clamp(vibePage_, 0, pages - 1);
+    for (int i = 0; i < perPage && vibePage_ * perPage + i < total; ++i) {
+      const auto& a = vibeApps_[static_cast<size_t>(vibePage_ * perPage + i)];
+      int col = i % 2;
+      int row = i / 2;
       int x = pad + col * (appW + gapX);
       int y = startY + row * (appH + gapY);
-      if (y + appH > Canvas::HEIGHT - 150) break;
 
       canvas_.fillRoundedRect(x + 3, y + 4, appW, appH, 20, color::BORDER_LIGHT);
       canvas_.fillRoundedRect(x, y, appW, appH, 20, color::WHITE);
@@ -126,9 +129,17 @@ void App::renderVibeStudio(const SystemInfo& sys) {
       ui::drawButton(canvas_, fonts_, hits_, "vibe:del:" + a.id, x + 374, by, appW - 394, 56,
                      "Del", false, IconKind::Close, false, 20, 12);
     }
+    if (pages > 1) {
+      const int py = startY + 2 * (appH + gapY);
+      ui::drawButton(canvas_, fonts_, hits_, "vibe:prev_page", pad, py, 220, 76, "Previous", false, IconKind::Back, false, 24, 14);
+      fonts_.drawText(canvas_, Canvas::WIDTH / 2 - 200, py + 20,
+                      "Page " + std::to_string(vibePage_ + 1) + " of " + std::to_string(pages),
+                      {FontStyle::SansRegular, 24, color::INK_MUTED, TextAlign::Center, 400});
+      ui::drawButton(canvas_, fonts_, hits_, "vibe:next_page", pad + cardW - 220, py, 220, 76, "Next", false, IconKind::Back, false, 24, 14);
+    }
   }
 
-  ui::drawBottomDock(canvas_, fonts_, hits_, ScreenId::Workspace);
+  drawDock(ScreenId::VibeStudio);
 }
 
 void App::renderVibeAppRun(const SystemInfo& sys) {

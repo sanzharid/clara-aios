@@ -92,7 +92,7 @@ void App::renderCommandPalette() {
 void App::renderQuickSettings(const SystemInfo& sys) {
   canvas_.dimBackdrop(95);
 
-  const int dh = 1214;
+  const int dh = 1318;
   canvas_.fillRoundedRect(24, 16, Canvas::WIDTH - 48, dh, 26, color::WHITE);
   canvas_.drawRoundedRect(24, 16, Canvas::WIDTH - 48, dh, 26, color::BLACK, 3);
   hits_.add("qs:noop", {24, 16, Canvas::WIDTH - 48, dh});
@@ -168,7 +168,11 @@ void App::renderQuickSettings(const SystemInfo& sys) {
   ui::drawButton(canvas_, fonts_, hits_, "qs:time", 58, row8Y, Canvas::WIDTH - 116, 82,
                  "Time & Time Zone: " + timeZoneLabel(), false, IconKind::Gear, false, 23, 14);
 
-  fonts_.drawText(canvas_, 58, 1162, "Swipe up or tap outside to dismiss  •  Hold Power 2s to exit",
+  int row9Y = 1150;
+  ui::drawButton(canvas_, fonts_, hits_, "qs:dock", 58, row9Y, Canvas::WIDTH - 116, 82,
+                 "Customize Bottom Bar", false, IconKind::Gear, false, 23, 14);
+
+  fonts_.drawText(canvas_, 58, 1266, "Swipe up or tap outside to dismiss  •  Hold Power 2s to exit",
                   {FontStyle::SansRegular, 21, color::INK_MUTED, TextAlign::Left, Canvas::WIDTH - 116});
 }
 
@@ -602,6 +606,10 @@ bool App::handleOverlayHit(const std::string& id, int x, int y) {
       triggerRedraw(RefreshHint::GrayPartial);
       return true;
     }
+    if (id == "qs:dock") {
+      openDockEditor(0);
+      return true;
+    }
     if (id == "qs:sleep") {
       enterSleepMode();
       return true;
@@ -651,6 +659,8 @@ bool App::handleOverlayHit(const std::string& id, int x, int y) {
     }
     return true;
   }
+
+  if (overlay_ == OverlayId::DockEditor) return handleDockEditorHit(id);
 
   if (overlay_ == OverlayId::AiHistory) {
     if (id == "hist:close") {

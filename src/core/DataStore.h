@@ -23,6 +23,14 @@ int stepSetting(const int (&values)[N], int current, int delta) {
   return values[next < 0 ? 0 : next >= static_cast<int>(N) ? static_cast<int>(N) - 1 : next];
 }
 
+// Number of shortcuts in the bottom bar.
+inline constexpr size_t kDockSlots = 5;
+
+// Each slot holds a shortcut id from ui/Dock.cpp, or "app:<id>" for a vibe coded app.
+inline std::vector<std::string> defaultDockSlots() {
+  return {"library", "copilot", "apps", "workspace", "controls"};
+}
+
 struct ClaraConfig {
   std::string aiMode = "offline";           // "offline" | "gemini"
   std::string geminiModel = "gemini-4-helium";
@@ -45,6 +53,7 @@ struct ClaraConfig {
   bool hideSampleBook = false;
   int sleepTimeoutMin = 10;                 // auto-sleep after this many idle minutes, 0 = never
   std::string timeZone;                     // id from ClockSettings, empty = the device's own zone
+  std::vector<std::string> dockSlots = defaultDockSlots();  // always kDockSlots long
 };
 
 struct GraphCitation {

@@ -113,6 +113,7 @@ def common_sources() -> list[Path]:
         ROOT / "src" / "vibe" / "VibeRuntime.cpp",
         ROOT / "src" / "vibe" / "VibeStudio.cpp",
         ROOT / "src" / "ui" / "UiChrome.cpp",
+        ROOT / "src" / "ui" / "Dock.cpp",
         ROOT / "src" / "ui" / "ScreensCore.cpp",
         ROOT / "src" / "ui" / "ScreensReader.cpp",
         ROOT / "src" / "ui" / "ScreensApps.cpp",

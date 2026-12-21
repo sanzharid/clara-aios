@@ -68,6 +68,7 @@ enum class IconKind {
   Globe,
   Upload,
   Image,
+  Code,
 };
 
 namespace color {

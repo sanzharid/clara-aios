@@ -109,7 +109,8 @@ python release.py --auto-version             # build and publish
 ## Gemini API Key & Clara Vibe Studio
 
 - **Setting your Gemini API Key:** Enter it directly on-device via **Advanced Settings → Hardware & AI → Gemini API Key** (or place it in `.clara/gemini_api_key.txt` on the reader). Never commit API keys.
-- **Vibe Studio:** Open **Vibe Studio** from Workspace Page 2 (or browse to `http://<device-ip>:8080/studio` on the same Wi-Fi network) to generate, preview, and refine native Lua E-Ink apps.
+- **Vibe Studio:** Open **Apps** in the bottom bar or **Vibe Studio** on Workspace Page 2 (or browse to `http://<device-ip>:8080/studio` on the same Wi-Fi network) to generate, preview, and refine native Lua E-Ink apps.
+- **Bottom bar:** The **Apps** button lists your vibe coded apps. Hold any button in the bottom bar (or open **Quick Settings → Customize Bottom Bar**) to change what it opens: any screen, or one of your own apps.
 - **SkyWatch Radar (`flight-radar`):** Included out of the box. Open its **Setup** screen to set your home location/address and scan radius.
 
 ---
