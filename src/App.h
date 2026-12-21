@@ -101,6 +101,9 @@ class App {
   uint64_t lastStatusCheckMs_ = 0;
   void refreshStatusBarIfChanged();
 
+  // Time menu
+  int timeZonePage_ = 0;
+
   // Toast
   std::string toastMsg_;
   uint64_t toastUntilMs_ = 0;
@@ -226,6 +229,12 @@ class App {
   void renderCommandPalette();
   void renderQuickSettings(const SystemInfo& sys);
   void renderAiHistory();
+  void renderTimeSettings();
+  void renderTimeZonePicker();
+  void setDeviceClock(int64_t epoch);
+  void selectTimeZone(const std::string& id);
+  void syncClockFromInternet();
+  std::string timeZoneLabel() const;
   void renderKeyboard();
 
   bool handleHit(const std::string& id, int x, int y);

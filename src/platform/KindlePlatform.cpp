@@ -1,4 +1,5 @@
 #include "net/OtaUpdater.h"
+#include "net/Sntp.h"
 #include "platform/Platform.h"
 #include "platform/WifiSignal.h"
 
@@ -18,6 +19,7 @@
 #include <sys/prctl.h>
 #include <sys/stat.h>
 #include <sys/statvfs.h>
+#include <sys/time.h>
 #include <sys/types.h>
 #include <sys/wait.h>
 #include <time.h>
@@ -278,6 +280,18 @@ class KindlePlatform final : public Platform {
   void setFrontlight(int brightness, int warmth, bool on) override;
   void setWifiEnabled(bool on) override;
   void enterSleep() override;
+  bool setSystemTime(int64_t epoch) override {
+    struct timeval tv {};
+    tv.tv_sec = static_cast<time_t>(epoch);
+    if (::settimeofday(&tv, nullptr) != 0) {
+      log(std::string("[CLOCK] settimeofday failed: ") + std::strerror(errno));
+      return false;
+    }
+    // Save to the hardware clock too, or the change is lost on reboot.
+    if (!runCommandQuiet({"hwclock", "-u", "-w"}, 3000)) log("[CLOCK] hwclock write failed");
+    return true;
+  }
+  bool fetchNetworkTime(int64_t& epochOut) override { return fetchInternetTime(epochOut); }
   bool httpPostJson(const std::string& url,
                     const std::vector<std::pair<std::string, std::string>>& headers,
                     const std::string& body,

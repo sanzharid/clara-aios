@@ -22,6 +22,7 @@ struct ClaraConfig {
   std::string readerFontFamily = "Noto Serif";
   bool hideSampleBook = false;
   int sleepTimeoutMin = 10;                 // auto-sleep after this many idle minutes, 0 = never
+  std::string timeZone;                     // id from ClockSettings, empty = the device's own zone
 };
 
 struct GraphCitation {

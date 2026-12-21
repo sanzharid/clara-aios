@@ -39,6 +39,8 @@ enum class OverlayId {
   CommandPalette,
   QuickSettings,
   AiHistory,
+  TimeSettings,
+  TimeZonePicker,
   Keyboard,
 };
 
