@@ -1292,6 +1292,115 @@ int main(int argc, char** argv) {
     std::printf("VIBE_STUDIO_TESTS_PASSED\n");
   }
 
+  // 18. Customizable bottom bar
+  {
+    auto find = [&](const std::string& id, int& fx, int& fy) {
+      app.render();
+      for (fy = 2; fy < clara::Canvas::HEIGHT; fy += 4) {
+        for (fx = 2; fx < clara::Canvas::WIDTH; fx += 4) {
+          if (app.hits().hitTest(fx, fy) == id) return true;
+        }
+      }
+      return false;
+    };
+    auto send = [&](clara::InputEvent::Type type, const std::string& id) {
+      int x = 0, y = 0;
+      if (!find(id, x, y)) return false;
+      app.handleEvent({type, x, y});
+      return true;
+    };
+    auto tap = [&](const std::string& id) { return send(clara::InputEvent::Tap, id); };
+    auto visible = [&](const std::string& id) { int x, y; return find(id, x, y); };
+    auto snap = [&](const char* name) {
+      app.showToast("");
+      app.render();
+      clara::hostSaveSnapshot(*platform, name, app.canvas().data());
+    };
+    const auto& slots = app.store().config().dockSlots;
+    assert(slots == clara::defaultDockSlots() && slots[2] == "apps");
+
+    // Eight more apps, so both the app list and the editor need a second page.
+    for (int i = 1; i <= 8; ++i) {
+      const std::string dir = clara::VibeRuntime::appDir(dataDir, "dock-test-" + std::to_string(i));
+      std::filesystem::create_directories(dir);
+      std::ofstream(dir + "/manifest.json")
+          << "{\"id\":\"dock-test-" << i << "\",\"name\":\"" << (i == 1 ? "Weather" : "Test App " + std::to_string(i))
+          << "\",\"subtitle\":\"Bottom bar test\"}";
+      std::ofstream(dir + "/app.lua") << "function render() clara.clear(clara.WHITE) end\n";
+    }
+
+    // The default Apps button lists every app, across pages.
+    app.navigateTo(clara::ScreenId::Workspace);
+    snap("39_bottom_bar_default");
+    assert(tap("dock:slot:2"));
+    assert(visible("vibe:new") && visible("vibe:open:flight-radar"));
+    snap("40_apps_page_1");
+    assert(!visible("vibe:open:dock-test-1"));
+    assert(tap("vibe:next_page") && tap("vibe:next_page"));
+    assert(visible("vibe:open:dock-test-1"));
+    snap("41_apps_page_3");
+
+    // Holding a button edits that button; elsewhere a hold still opens the palette.
+    assert(send(clara::InputEvent::LongPress, "dock:slot:0"));
+    assert(visible("dockedit:set:knowledge") && !visible("dockedit:set:app:dock-test-1"));
+    snap("42_bottom_bar_editor");
+    assert(tap("dockedit:next") && tap("dockedit:set:app:dock-test-1"));
+    assert(slots[0] == "app:dock-test-1");
+    snap("43_bottom_bar_editor_apps");
+
+    // Picking a shortcut that is already in the bar swaps the two buttons.
+    assert(tap("dock:slot:1") && tap("dockedit:prev") && tap("dockedit:set:controls"));
+    assert(slots[1] == "controls" && slots[4] == "copilot");
+    assert(tap("dockedit:close"));
+    {
+      clara::DataStore reloaded;
+      reloaded.init(dataDir, booksDir, vaultDir);
+      assert(reloaded.config().dockSlots == slots);
+    }
+    app.navigateTo(clara::ScreenId::Library);
+    snap("44_bottom_bar_custom");
+
+    // An app shortcut opens the app; once deleted, its button asks for a new choice.
+    assert(tap("dock:slot:0") && visible("vibe:refine"));
+    assert(app.vibeRuntime().manifest().id == "dock-test-1");
+    for (int i = 1; i <= 8; ++i) clara::VibeRuntime::deleteApp(dataDir, "dock-test-" + std::to_string(i));
+    app.navigateTo(clara::ScreenId::VibeStudio);
+    assert(tap("dock:slot:0") && visible("dockedit:reset"));
+    snap("45_bottom_bar_deleted_app");
+
+    // Every built-in shortcut opens from the bar without crashing.
+    for (const char* id : {"apps", "library", "reader", "copilot", "workspace", "controls", "knowledge", "notebook",
+                           "flashcards", "browser", "transfer", "audio", "files", "advanced", "logs"}) {
+      app.navigateTo(clara::ScreenId::Workspace);
+      assert(send(clara::InputEvent::LongPress, "dock:slot:0"));
+      assert(tap(std::string("dockedit:set:") + id) && slots[0] == id);
+      assert(tap("dockedit:close") && tap("dock:slot:0"));
+      app.render();
+    }
+
+    // Quick Settings and Advanced Settings also lead to the editor.
+    app.navigateTo(clara::ScreenId::AdvancedSettings);
+    assert(tap("adv:tab:0"));
+    snap("46_advanced_bottom_bar");
+    assert(tap("adv:dock") && tap("dockedit:close"));
+    assert(tap("__quick_settings"));
+    snap("47_quick_settings_bottom_bar");
+    assert(tap("qs:dock") && tap("dockedit:reset") && tap("dockedit:close"));
+    assert(slots == clara::defaultDockSlots());
+
+    // Settings saved before the bar was customizable, or damaged, fall back to the default.
+    for (const char* json : {"{}", "{\"dockSlots\":\"x\"}", "{\"dockSlots\":[1,null]}"}) {
+      const std::string dir = dataDir + "/dock_cfg";
+      std::filesystem::create_directories(dir);
+      std::ofstream(dir + "/config.json") << json;
+      clara::DataStore old;
+      old.init(dir, booksDir, vaultDir);
+      assert(old.config().dockSlots == clara::defaultDockSlots());
+      std::filesystem::remove_all(dir);
+    }
+    std::printf("BOTTOM_BAR_TESTS_PASSED\n");
+  }
+
   return 0;
 }
 

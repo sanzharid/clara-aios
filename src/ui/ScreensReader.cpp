@@ -478,7 +478,7 @@ void App::renderReader(const SystemInfo& sys) {
     fonts_.drawWrappedText(canvas_, 64, 520, Canvas::WIDTH - 128, 220,
                            "No books loaded yet. Open Library or Wi-Fi Transfer to add EPUB, CBZ, or PDF files.",
                            {FontStyle::SansRegular, 28, color::INK_MUTED, TextAlign::Center, 0, 10});
-    ui::drawBottomDock(canvas_, fonts_, hits_, ScreenId::Library);
+    drawDock(ScreenId::Library);
     return;
   }
   library_.ensureLoaded(*b);

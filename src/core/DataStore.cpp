@@ -224,6 +224,13 @@ void DataStore::loadConfig() {
   config_.hideSampleBook = doc["hideSampleBook"] | false;
   config_.sleepTimeoutMin = std::clamp(doc["sleepTimeoutMin"] | 10, 0, 120);
   config_.timeZone = doc["timeZone"] | "";
+  config_.dockSlots = defaultDockSlots();
+  size_t slot = 0;
+  for (JsonVariantConst v : doc["dockSlots"].as<JsonArrayConst>()) {
+    if (slot >= kDockSlots) break;
+    if (v.is<const char*>()) config_.dockSlots[slot] = v.as<const char*>();
+    ++slot;
+  }
 }
 
 void DataStore::saveConfig() {
@@ -249,6 +256,8 @@ void DataStore::saveConfig() {
   doc["hideSampleBook"] = config_.hideSampleBook;
   doc["sleepTimeoutMin"] = config_.sleepTimeoutMin;
   doc["timeZone"] = config_.timeZone;
+  JsonArray dock = doc["dockSlots"].to<JsonArray>();
+  for (const auto& s : config_.dockSlots) dock.add(s);
   std::string out;
   serializeJsonPretty(doc, out);
   writeFileText(fs::path(dataDir_) / "config.json", out);

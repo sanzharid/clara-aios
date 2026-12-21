@@ -41,6 +41,7 @@ enum class OverlayId {
   AiHistory,
   TimeSettings,
   TimeZonePicker,
+  DockEditor,
   Keyboard,
 };
 
@@ -73,8 +74,15 @@ void drawStatusBar(Canvas& canvas, const FontEngine& fonts, UiRegistry& hits,
 int drawSystemIndicators(Canvas& canvas, const FontEngine& fonts, int rightX, int centerY,
                          const SystemInfo& sys, int fontSize = 25);
 
+struct DockTab {
+  std::string label;
+  IconKind icon = IconKind::Plus;
+  std::string initial;  // when set, drawn in a box instead of the icon
+};
+
+// Tab i gets the hit id "dock:slot:<i>". activeIdx -1 highlights none.
 void drawBottomDock(Canvas& canvas, const FontEngine& fonts, UiRegistry& hits,
-                    ScreenId activeScreen);
+                    const std::vector<DockTab>& tabs, int activeIdx);
 
 void drawButton(Canvas& canvas, const FontEngine& fonts, UiRegistry& hits,
                 const std::string& id, int x, int y, int w, int h,

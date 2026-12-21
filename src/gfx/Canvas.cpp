@@ -604,6 +604,17 @@ void Canvas::drawIcon(IconKind kind, int cx, int cy, int size, uint8_t c, bool a
       break;
     }
 
+    case IconKind::Code: {
+      int s = static_cast<int>(r * 0.85f);
+      int h = s * 2 / 3;
+      drawLine(cx - s / 2, cy - h, cx - s, cy, c, lw + 1);
+      drawLine(cx - s, cy, cx - s / 2, cy + h, c, lw + 1);
+      drawLine(cx + s / 2, cy - h, cx + s, cy, c, lw + 1);
+      drawLine(cx + s, cy, cx + s / 2, cy + h, c, lw + 1);
+      drawLine(cx + s / 5, cy - h, cx - s / 5, cy + h, c, lw + 1);
+      break;
+    }
+
     case IconKind::Globe: {
       int cr = static_cast<int>(r * 0.82f);
       drawCircle(cx, cy, cr, c, lw);

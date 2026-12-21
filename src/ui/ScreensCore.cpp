@@ -134,7 +134,7 @@ void App::renderWorkspace(const SystemInfo& sys) {
     hits_.add(tiles[i].id, {x, y, tileW, tileH});
   }
 
-  ui::drawBottomDock(canvas_, fonts_, hits_, ScreenId::Workspace);
+  drawDock(ScreenId::Workspace);
 }
 
 void App::renderMangaReader(const BookEntry& b, const SystemInfo& sys) {
@@ -344,7 +344,7 @@ void App::renderKnowledgeGraph(const SystemInfo& sys) {
     }
   }
 
-  ui::drawBottomDock(canvas_, fonts_, hits_, ScreenId::KnowledgeGraph);
+  drawDock(ScreenId::KnowledgeGraph);
 }
 
 void App::renderFlashcards(const SystemInfo& sys) {
@@ -412,7 +412,7 @@ void App::renderFlashcards(const SystemInfo& sys) {
   ui::drawButton(canvas_, fonts_, hits_, "fc:rate:2", 36 + 2 * (bw + gap), rateY, bw, 100, "Good (+2d)", true, IconKind::Sparkle, false, 24, 16);
   ui::drawButton(canvas_, fonts_, hits_, "fc:rate:3", 36 + 3 * (bw + gap), rateY, bw, 100, "Easy (+4d)", false, IconKind::Sparkle, false, 24, 16);
 
-  ui::drawBottomDock(canvas_, fonts_, hits_, ScreenId::Flashcards);
+  drawDock(ScreenId::Flashcards);
 }
 
 void App::renderDaemonConsole(const SystemInfo& sys) {
@@ -527,7 +527,7 @@ void App::renderDaemonConsole(const SystemInfo& sys) {
   ui::drawButton(canvas_, fonts_, hits_, "daemon:adv", cardX + 2 * (bw + 18), btnY, bw, 92,
                  "Advanced Setup", false, IconKind::Gear, true, 24, 16);
 
-  ui::drawBottomDock(canvas_, fonts_, hits_, ScreenId::DaemonConsole);
+  drawDock(ScreenId::DaemonConsole);
 }
 
 }  // namespace clara

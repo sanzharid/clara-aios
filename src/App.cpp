@@ -376,6 +376,7 @@ void App::render(RefreshHint hint) {
     case OverlayId::AiHistory: renderAiHistory(); break;
     case OverlayId::TimeSettings: renderTimeSettings(); break;
     case OverlayId::TimeZonePicker: renderTimeZonePicker(); break;
+    case OverlayId::DockEditor: renderDockEditor(); break;
     case OverlayId::Keyboard: renderKeyboard(); break;
     case OverlayId::None: break;
   }
@@ -563,6 +564,11 @@ void App::handleEvent(const InputEvent& ev) {
 
   if (ev.type == InputEvent::LongPress) {
     if (overlay_ == OverlayId::None) {
+      const std::string held = hits_.hitTest(ev.x, ev.y);
+      if (held.rfind("dock:slot:", 0) == 0) {
+        openDockEditor(std::atoi(held.c_str() + 10));
+        return;
+      }
       paletteResultText_.clear();
       overlay_ = OverlayId::CommandPalette;
       triggerRedraw(RefreshHint::GrayPartial);
@@ -603,6 +609,12 @@ void App::handleEvent(const InputEvent& ev) {
       (ev.type == InputEvent::SwipeLeft || ev.type == InputEvent::SwipeRight)) {
     wsPage_ = (ev.type == InputEvent::SwipeLeft) ? 1 : 0;
     triggerRedraw(RefreshHint::GrayPartial);
+    return;
+  }
+
+  if (screen_ == ScreenId::VibeStudio && overlay_ == OverlayId::None &&
+      (ev.type == InputEvent::SwipeLeft || ev.type == InputEvent::SwipeRight)) {
+    handleHit(ev.type == InputEvent::SwipeLeft ? "vibe:next_page" : "vibe:prev_page", ev.x, ev.y);
     return;
   }
 
@@ -730,11 +742,8 @@ bool App::handleHit(const std::string& id, int x, int y) {
     triggerRedraw(RefreshHint::GrayPartial);
     return true;
   }
-  if (id == "dock:library") { navigateTo(ScreenId::Library); return true; }
-  if (id == "dock:copilot") { navigateTo(ScreenId::Copilot); return true; }
-  if (id == "dock:knowledge") { navigateTo(ScreenId::KnowledgeGraph); return true; }
+  if (id.rfind("dock:slot:", 0) == 0) { openDockShortcut(std::atoi(id.c_str() + 10)); return true; }
   if (id == "dock:workspace") { navigateTo(ScreenId::Workspace); return true; }
-  if (id == "dock:controls") { navigateTo(ScreenId::DaemonConsole); return true; }
 
   // Workspace tiles & pages
   if (id == "ws:page:0") { wsPage_ = 0; triggerRedraw(RefreshHint::GrayPartial); return true; }
@@ -792,6 +801,11 @@ bool App::handleHit(const std::string& id, int x, int y) {
       showToast("Deleted app " + delId);
       triggerRedraw(RefreshHint::GrayPartial);
     }
+    return true;
+  }
+  if (id == "vibe:prev_page" || id == "vibe:next_page") {
+    vibePage_ += (id == "vibe:next_page") ? 1 : -1;  // clamped when drawn
+    triggerRedraw(RefreshHint::GrayPartial);
     return true;
   }
   if (id == "vibe:clear_err") {
@@ -1681,6 +1695,7 @@ bool App::handleHit(const std::string& id, int x, int y) {
   if (id == "adv:ui_font") { cycleUiFontFamily(); return true; }
   if (id == "adv:reader_font") { cycleReaderFontFamily(); return true; }
   if (id == "adv:time") { overlay_ = OverlayId::TimeSettings; triggerRedraw(RefreshHint::GrayPartial); return true; }
+  if (id == "adv:dock") { openDockEditor(0); return true; }
   if (id == "adv:ai_ctx") { toggleBookAiContext(); return true; }
   if (id == "adv:sample_book") {
     store_.config().hideSampleBook = !store_.config().hideSampleBook;
