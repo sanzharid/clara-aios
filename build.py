@@ -203,6 +203,9 @@ def build_target(mode: str) -> int:
     common_defs = [
         "-DMINIZ_NO_ZLIB_COMPATIBLE_NAMES=1",
         "-DARDUINOJSON_ENABLE_STD_STRING=1",
+        # ArduinoJson caps strings at 65535 chars by default. Gemini replies (Vibe Studio
+        # Lua code, thought signatures) can be longer, which failed with NoMemory.
+        "-DARDUINOJSON_STRING_LENGTH_SIZE=4",
         *mode_defines,
     ]
     # release.py sets CLARA_VERSION to stamp an automatic release version into the binary
