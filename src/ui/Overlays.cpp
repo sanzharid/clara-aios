@@ -428,11 +428,19 @@ void App::runPaletteAction(const std::string& actionId) {
   std::string sourceRef = b ? (b->title + " (Ch. " + std::to_string(chIdx + 1) + ")") : "Clara Reader";
 
   if (actionId == "pal:act:summarize") {
-    overlay_ = OverlayId::None;
+    // Only a text page in the reader has the split view. Anywhere else the answer
+    // belongs on the screen it was asked from, not in whichever book was open last.
+    const bool inBook = screen_ == ScreenId::Reader && b && !b->isImageBook;
+    const BookEntry* source = screen_ == ScreenId::Reader ? b : nullptr;
+    if (inBook) overlay_ = OverlayId::None;
     auto res = std::make_shared<SynthesisResult>();
-    runAsync("✦ Summarizing reading section...", [this, b, chIdx, passage, res]() {
-      *res = ai_.synthesizePassage(b, chIdx, passage, true, true);
-    }, [this, res]() {
+    runAsync("✦ Summarizing this page...", [this, source, chIdx, passage, res]() {
+      *res = ai_.synthesizePassage(source, chIdx, passage, true, true);
+    }, [this, res, inBook]() {
+      if (!inBook) {
+        paletteResultText_ = res->detailText;
+        return;
+      }
       activeSynthesis_ = *res;
       hasSynthesis_ = true;
       deepenedSynthesis_ = true;

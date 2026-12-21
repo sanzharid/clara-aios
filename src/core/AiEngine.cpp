@@ -7,6 +7,7 @@ static_assert(ARDUINOJSON_STRING_LENGTH_SIZE >= 4,
 
 #include <algorithm>
 #include <cctype>
+#include <map>
 #include <set>
 #include <sstream>
 
@@ -187,11 +188,72 @@ bool AiEngine::callGeminiText(const std::string& systemInstr, const std::string&
                        std::min(4096, store_.config().contextWindow));
 }
 
+namespace {
+
+// First maxBytes of a text, never cutting a character in half.
+std::string clipUtf8(const std::string& s, size_t maxBytes) {
+  if (s.size() <= maxBytes) return s;
+  while (maxBytes > 0 && (static_cast<unsigned char>(s[maxBytes]) & 0xC0) == 0x80) --maxBytes;
+  return s.substr(0, maxBytes);
+}
+
+// Offline summary: the page's own sentences that share the most words with the rest of
+// it, in page order.
+std::string keySentences(const std::string& passage) {
+  std::vector<std::string> sentences;
+  std::string cur;
+  for (size_t i = 0; i < passage.size(); ++i) {
+    cur.push_back(passage[i]);
+    const bool stop = passage[i] == '.' || passage[i] == '!' || passage[i] == '?';
+    if (i + 1 == passage.size() || (stop && passage[i + 1] == ' ' && cur.size() > 24)) {
+      const size_t b = cur.find_first_not_of(' ');
+      if (b != std::string::npos) sentences.push_back(cur.substr(b));
+      cur.clear();
+    }
+  }
+  if (sentences.empty()) return {};
+  // The first and last pieces are usually halves of sentences that cross a page break.
+  if (sentences.size() > 4) {
+    sentences.pop_back();
+    if (std::islower(static_cast<unsigned char>(sentences.front()[0]))) sentences.erase(sentences.begin());
+  }
+  std::map<std::string, int> freq;
+  std::vector<std::vector<std::string>> words(sentences.size());
+  for (size_t i = 0; i < sentences.size(); ++i) {
+    std::string w;
+    for (char c : sentences[i] + " ") {
+      const unsigned char u = static_cast<unsigned char>(c);
+      if (std::isalnum(u) || u >= 0x80) {
+        w.push_back(static_cast<char>(u < 0x80 ? std::tolower(u) : u));
+      } else {
+        if (w.size() > 4) {
+          ++freq[w];
+          words[i].push_back(w);
+        }
+        w.clear();
+      }
+    }
+  }
+  std::vector<std::pair<double, size_t>> score;
+  for (size_t i = 0; i < sentences.size(); ++i) {
+    double sum = 0;
+    for (const auto& w : words[i]) sum += freq[w] - 1;
+    score.push_back({sum / (8.0 + static_cast<double>(words[i].size())), i});
+  }
+  std::stable_sort(score.begin(), score.end(), [](const auto& a, const auto& b) { return a.first > b.first; });
+  score.resize(std::min<size_t>(score.size(), 3));
+  std::sort(score.begin(), score.end(), [](const auto& a, const auto& b) { return a.second < b.second; });
+  std::string out;
+  for (const auto& [_, i] : score) out += (out.empty() ? "" : " ") + clipUtf8(sentences[i], 260);
+  return out;
+}
+
+}  // namespace
+
 SynthesisResult AiEngine::synthesizePassage(const BookEntry* book, int chapterIdx,
                                             const std::string& passage, bool deepen,
                                             bool allowCloud) {
   SynthesisResult res;
-  std::string low = lowerStr(passage);
 
   auto tokens = tokenize(passage);
   std::vector<std::pair<int, const NoteItem*>> scoredNotes;
@@ -202,8 +264,7 @@ SynthesisResult AiEngine::synthesizePassage(const BookEntry* book, int chapterId
   std::sort(scoredNotes.begin(), scoredNotes.end(),
             [](const auto& a, const auto& b) { return a.first > b.first; });
 
-  if (low.find("gestalt") != std::string::npos || low.find("hemisphere") != std::string::npos ||
-      (book && book->id == "master-emissary")) {
+  if (book && book->id == "master-emissary") {
     res.coreConcept = "Gestalt processing vs. analytical division.";
     res.citationLabel = "p. 204 (McGilchrist, 2009)";
   } else {
@@ -222,12 +283,13 @@ SynthesisResult AiEngine::synthesizePassage(const BookEntry* book, int chapterId
     res.relatedNoteId = "cognitive-architecture";
   }
 
+  std::string cloudError;
   if (allowCloud && store_.config().aiMode == "gemini" && !passage.empty()) {
     std::string cloudReply, err;
     std::string instr = deepen
-                            ? "You are Clara AIOS on a 300 PPI E-Ink reader. Give a concise 2-sentence scholarly synthesis connecting this passage to cognitive themes."
-                            : "You are Clara AIOS. Reply in two lines: Line 1 = short 5-8 word Core Concept; Line 2 = 1-sentence synthesis.";
-    if (callGeminiText(instr, passage.substr(0, std::min<size_t>(passage.size(), 1400)), cloudReply, err)) {
+                            ? "You are Clara AIOS on an e-reader. Summarize the page below in 3-4 plain sentences, in the language of the page. Use only what the page says."
+                            : "You are Clara AIOS. Reply in two lines: Line 1 = short 5-8 word Core Concept; Line 2 = 1-sentence summary of the page, in the language of the page.";
+    if (callGeminiText(instr, clipUtf8(passage, 6000), cloudReply, err)) {
       res.usedCloud = true;
       if (deepen) {
         res.detailText = cloudReply;
@@ -245,22 +307,13 @@ SynthesisResult AiEngine::synthesizePassage(const BookEntry* book, int chapterId
       store_.addHistory("Synthesis", res.coreConcept, "Gemini: " + store_.config().geminiModel);
       return res;
     }
+    cloudError = err.empty() ? "no answer" : err;
   }
 
-  if (deepen) {
-    std::ostringstream oss;
-    oss << "Deepened Synthesis (Local RAG): ";
-    if (!scoredNotes.empty()) {
-      std::string snippet = scoredNotes.front().second->body;
-      size_t nl = snippet.find("\n\n");
-      if (nl != std::string::npos && nl + 2 < snippet.size()) snippet = snippet.substr(nl + 2);
-      if (snippet.size() > 210) snippet = snippet.substr(0, 207) + "...";
-      oss << snippet;
-    } else {
-      oss << "Cross-referencing this passage with your Knowledge Graph highlights how holistic framing precedes "
-             "formal categorization and supports durable active recall.";
-    }
-    res.detailText = oss.str();
+  if (deepen || !cloudError.empty()) {
+    if (!cloudError.empty()) res.detailText = "Gemini didn't answer (" + cloudError + "). ";
+    const std::string key = keySentences(passage);
+    res.detailText += key.empty() ? "There is no text on this page to summarize." : "Key sentences from this page: " + key;
   }
 
   store_.addHistory("Synthesis", res.coreConcept, res.citationLabel);
@@ -291,7 +344,7 @@ std::string AiEngine::chatQuery(const std::string& query, const std::string& act
     citationOut = "Source: Local RAG (" + std::to_string(store_.graphNodes().size()) + " nodes)";
   }
   if (!activePassage.empty()) {
-    contextBlock += "Current page: " + activePassage.substr(0, 600) + "\n";
+    contextBlock += "Current page: " + clipUtf8(activePassage, 4000) + "\n";
   }
 
   if (store_.config().aiMode == "gemini") {

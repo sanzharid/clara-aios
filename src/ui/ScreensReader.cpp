@@ -390,9 +390,10 @@ bool App::handleReaderHit(const std::string& id, int x) {
   if (id == "reader:pill" || id == "reader:synthesize" || id == "reader:deepen") {
     const bool deepen = id == "reader:deepen";
     readerPanel_ = ReaderPanel::None;
+    // Take the text first: the split view shows only the top part of this page.
+    std::string passage = currentReadingPassage();
     if (!deepen) splitMode_ = 1;
     ensureReaderPagination();
-    std::string passage = currentReadingPassage();
     const int chIdx = b->currentChapter;
     auto res = std::make_shared<SynthesisResult>();
     std::string label = deepen ? "✦ Deepening synthesis..."
