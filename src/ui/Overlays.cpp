@@ -1,4 +1,5 @@
 #include "App.h"
+#include "core/ClockSettings.h"
 #include "ui/UiChrome.h"
 
 #include <algorithm>
@@ -6,6 +7,10 @@
 #include <memory>
 
 namespace clara {
+
+namespace {
+constexpr int kTimeZonesPerPage = 26;  // two columns
+}
 
 void App::renderCommandPalette() {
   canvas_.dimBackdrop(110);
@@ -87,7 +92,7 @@ void App::renderCommandPalette() {
 void App::renderQuickSettings(const SystemInfo& sys) {
   canvas_.dimBackdrop(95);
 
-  const int dh = 1110;
+  const int dh = 1214;
   canvas_.fillRoundedRect(24, 16, Canvas::WIDTH - 48, dh, 26, color::WHITE);
   canvas_.drawRoundedRect(24, 16, Canvas::WIDTH - 48, dh, 26, color::BLACK, 3);
   hits_.add("qs:noop", {24, 16, Canvas::WIDTH - 48, dh});
@@ -159,8 +164,147 @@ void App::renderQuickSettings(const SystemInfo& sys) {
                  sleepMin > 0 ? "Sleep Timer: " + std::to_string(sleepMin) + " min idle" : "Sleep Timer: Never",
                  sleepMin > 0, IconKind::Lock, false, 23, 14);
 
-  fonts_.drawText(canvas_, 58, 1058, "Swipe up or tap outside to dismiss  •  Hold Power 2s to exit",
+  int row8Y = 1046;
+  ui::drawButton(canvas_, fonts_, hits_, "qs:time", 58, row8Y, Canvas::WIDTH - 116, 82,
+                 "Time & Time Zone: " + timeZoneLabel(), false, IconKind::Gear, false, 23, 14);
+
+  fonts_.drawText(canvas_, 58, 1162, "Swipe up or tap outside to dismiss  •  Hold Power 2s to exit",
                   {FontStyle::SansRegular, 21, color::INK_MUTED, TextAlign::Left, Canvas::WIDTH - 116});
+}
+
+std::string App::timeZoneLabel() const {
+  const TimeZoneOption* tz = findTimeZone(store_.config().timeZone);
+  const std::string offset = currentOffsetLabel(platform_.currentTime());
+  const std::string name = tz ? tz->label : "Device default";
+  return (offset.empty() || offset == name) ? name : name + " (" + offset + ")";
+}
+
+void App::renderTimeSettings() {
+  canvas_.dimBackdrop(95);
+
+  const int64_t now = platform_.currentTime();
+  const int rightX = Canvas::WIDTH - 58;
+  const int dh = 1078;
+  canvas_.fillRoundedRect(24, 16, Canvas::WIDTH - 48, dh, 26, color::WHITE);
+  canvas_.drawRoundedRect(24, 16, Canvas::WIDTH - 48, dh, 26, color::BLACK, 3);
+  hits_.add("time:noop", {24, 16, Canvas::WIDTH - 48, dh});
+
+  fonts_.drawText(canvas_, 58, 42, "Time & Time Zone",
+                  {FontStyle::SansBold, 28, color::BLACK, TextAlign::Left, 720});
+  ui::drawButton(canvas_, fonts_, hits_, "time:close", Canvas::WIDTH - 192, 28, 136, 62,
+                 "Close", false, IconKind::Close, false, 23, 14);
+
+  fonts_.drawText(canvas_, 58, 112, formatClockTime(now),
+                  {FontStyle::SansBold, 56, color::BLACK, TextAlign::Left, Canvas::WIDTH - 116});
+  fonts_.drawText(canvas_, 58, 206, formatClockDate(now),
+                  {FontStyle::SansRegular, 25, color::INK_BODY, TextAlign::Left, Canvas::WIDTH - 116});
+
+  ui::drawButton(canvas_, fonts_, hits_, "time:zone", 58, 266, Canvas::WIDTH - 116, 84,
+                 "Time Zone: " + timeZoneLabel(), false, IconKind::Gear, false, 24, 14);
+  ui::drawButton(canvas_, fonts_, hits_, "time:sync", 58, 366, Canvas::WIDTH - 116, 84,
+                 "Set Clock from Internet", true, IconKind::Wifi, false, 24, 14);
+
+  fonts_.drawText(canvas_, 58, 484, "Or set it by hand",
+                  {FontStyle::SansBold, 25, color::INK_BODY, TextAlign::Left, 600});
+
+  struct FieldRow {
+    const char* key;
+    const char* label;
+  };
+  static constexpr FieldRow kRows[5] = {
+      {"hour", "Hour"}, {"minute", "Minute"}, {"day", "Day"}, {"month", "Month"}, {"year", "Year"}};
+  int y = 542;
+  for (const auto& row : kRows) {
+    fonts_.drawText(canvas_, 64, y + 20, row.label,
+                    {FontStyle::SansRegular, 26, color::BLACK, TextAlign::Left, 480});
+    const std::string id = std::string("time:step:") + row.key;
+    ui::drawButton(canvas_, fonts_, hits_, id + ":-", rightX - 336, y, 160, 84, "-", false, IconKind::Minus, false, 34, 14);
+    ui::drawButton(canvas_, fonts_, hits_, id + ":+", rightX - 160, y, 160, 84, "+", false, IconKind::Plus, false, 34, 14);
+    y += 98;
+  }
+
+  fonts_.drawText(canvas_, 58, 1042, "Changes apply right away",
+                  {FontStyle::SansRegular, 21, color::INK_MUTED, TextAlign::Left, Canvas::WIDTH - 116});
+}
+
+void App::renderTimeZonePicker() {
+  canvas_.dimBackdrop(95);
+
+  const auto& zones = timeZoneOptions();
+  const int kRowsPerCol = kTimeZonesPerPage / 2;
+  const int kPerPage = kTimeZonesPerPage;
+  const int total = static_cast<int>(zones.size()) + 1;  // + "Device default"
+  const int pages = (total + kPerPage - 1) / kPerPage;
+  timeZonePage_ = std::clamp(timeZonePage_, 0, pages - 1);
+
+  const int dh = 1330;
+  canvas_.fillRoundedRect(24, 16, Canvas::WIDTH - 48, dh, 26, color::WHITE);
+  canvas_.drawRoundedRect(24, 16, Canvas::WIDTH - 48, dh, 26, color::BLACK, 3);
+  hits_.add("tz:noop", {24, 16, Canvas::WIDTH - 48, dh});
+
+  fonts_.drawText(canvas_, 58, 42, "Choose Time Zone",
+                  {FontStyle::SansBold, 28, color::BLACK, TextAlign::Left, 720});
+  ui::drawButton(canvas_, fonts_, hits_, "tz:back", Canvas::WIDTH - 192, 28, 136, 62,
+                 "Back", false, IconKind::Back, false, 23, 14);
+
+  const int colW = (Canvas::WIDTH - 132) / 2;
+  const TimeZoneOption* selected = findTimeZone(store_.config().timeZone);
+  for (int i = 0; i < kPerPage; ++i) {
+    const int idx = timeZonePage_ * kPerPage + i;
+    if (idx >= total) break;
+    const TimeZoneOption* tz = (idx == 0) ? nullptr : &zones[static_cast<size_t>(idx - 1)];
+    const std::string label =
+        tz ? standardOffsetLabel(*tz) + (standardOffsetLabel(*tz) == tz->label ? "" : std::string("  ") + tz->label)
+           : "Device default";
+    ui::drawButton(canvas_, fonts_, hits_, std::string("tz:set:") + (tz ? tz->id : ""),
+                   58 + (i / kRowsPerCol) * (colW + 16), 112 + (i % kRowsPerCol) * 84, colW, 74,
+                   label, tz == selected, IconKind::Gear, false, 22, 14);
+  }
+
+  ui::drawButton(canvas_, fonts_, hits_, "tz:prev", 58, 1226, 220, 78, "Previous", false, IconKind::Back, false, 24, 14);
+  fonts_.drawText(canvas_, Canvas::WIDTH / 2 - 200, 1246,
+                  "Page " + std::to_string(timeZonePage_ + 1) + " of " + std::to_string(pages),
+                  {FontStyle::SansRegular, 24, color::INK_MUTED, TextAlign::Center, 400});
+  ui::drawButton(canvas_, fonts_, hits_, "tz:next", Canvas::WIDTH - 278, 1226, 220, 78, "Next", false, IconKind::Back, false, 24, 14);
+}
+
+void App::setDeviceClock(int64_t epoch) {
+  if (!platform_.setSystemTime(epoch)) {
+    showToast("Could not set the clock on this device");
+    return;
+  }
+  platform_.log("[CLOCK] Clock set to " + formatClockDate(epoch) + " " + formatClockTime(epoch));
+  platform_.getSystemInfo(true);  // refresh the cached status bar clock
+  triggerRedraw(RefreshHint::GrayPartial);
+}
+
+void App::selectTimeZone(const std::string& id) {
+  store_.config().timeZone = id;
+  store_.saveConfig();
+  applyTimeZone(id);
+  platform_.log("[CLOCK] Time zone: " + timeZoneLabel());
+  platform_.getSystemInfo(true);
+  overlay_ = OverlayId::TimeSettings;
+  triggerRedraw(RefreshHint::GrayPartial);
+}
+
+void App::syncClockFromInternet() {
+  if (!platform_.getSystemInfo(false).wifiConnected) {
+    showToast("Turn on Wi-Fi first");
+    return;
+  }
+  auto epoch = std::make_shared<int64_t>(0);
+  auto ok = std::make_shared<bool>(false);
+  runAsync("Getting the time...", [this, epoch, ok]() {
+    *ok = platform_.fetchNetworkTime(*epoch);
+  }, [this, epoch, ok]() {
+    if (!*ok) {
+      showToast("No time server answered. Try again.");
+      return;
+    }
+    showToast("Clock updated");
+    setDeviceClock(*epoch);
+  });
 }
 
 void App::renderAiHistory() {
@@ -453,6 +597,11 @@ bool App::handleOverlayHit(const std::string& id, int x, int y) {
       triggerRedraw(RefreshHint::FastPartial);
       return true;
     }
+    if (id == "qs:time") {
+      overlay_ = OverlayId::TimeSettings;
+      triggerRedraw(RefreshHint::GrayPartial);
+      return true;
+    }
     if (id == "qs:sleep") {
       enterSleepMode();
       return true;
@@ -462,6 +611,44 @@ bool App::handleOverlayHit(const std::string& id, int x, int y) {
       return true;
     }
     (void)y;
+    return true;
+  }
+
+  if (overlay_ == OverlayId::TimeSettings) {
+    if (id == "time:close") {
+      overlay_ = OverlayId::None;
+      triggerRedraw(RefreshHint::GrayPartial);
+    } else if (id == "time:zone") {
+      // Open on the page that shows the current choice.
+      const auto& zones = timeZoneOptions();
+      const TimeZoneOption* tz = findTimeZone(store_.config().timeZone);
+      timeZonePage_ = tz ? static_cast<int>(tz - zones.data() + 1) / kTimeZonesPerPage : 0;
+      overlay_ = OverlayId::TimeZonePicker;
+      triggerRedraw(RefreshHint::GrayPartial);
+    } else if (id == "time:sync") {
+      syncClockFromInternet();
+    } else if (id.rfind("time:step:", 0) == 0) {
+      const std::string field = id.substr(10, id.size() - 12);
+      const ClockField f = field == "hour"     ? ClockField::Hour
+                           : field == "minute" ? ClockField::Minute
+                           : field == "day"    ? ClockField::Day
+                           : field == "month"  ? ClockField::Month
+                                               : ClockField::Year;
+      setDeviceClock(stepClockField(platform_.currentTime(), f, id.back() == '+' ? 1 : -1));
+    }
+    return true;
+  }
+
+  if (overlay_ == OverlayId::TimeZonePicker) {
+    if (id == "tz:back") {
+      overlay_ = OverlayId::TimeSettings;
+      triggerRedraw(RefreshHint::GrayPartial);
+    } else if (id == "tz:prev" || id == "tz:next") {
+      timeZonePage_ += (id == "tz:next") ? 1 : -1;  // clamped when drawn
+      triggerRedraw(RefreshHint::GrayPartial);
+    } else if (id.rfind("tz:set:", 0) == 0) {
+      selectTimeZone(id.substr(7));
+    }
     return true;
   }
 

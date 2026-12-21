@@ -1,4 +1,5 @@
 #include "App.h"
+#include "core/ClockSettings.h"
 #include "net/OtaUpdater.h"
 #include "vibe/BuiltinApps.h"
 #include "vibe/VibeStudio.h"
@@ -28,6 +29,8 @@ bool App::init() {
     platform_.log("[CLARA] Warning: fonts failed to load from " + platform_.fontsDir());
   }
   store_.init(platform_.dataDir(), platform_.booksDir(), platform_.vaultDir());
+  applyTimeZone(store_.config().timeZone);
+  platform_.getSystemInfo(true);  // the cached clock text predates the time zone
   fonts_.setUiScalePct(store_.config().uiFontScalePct);
   fonts_.setFamilies(store_.config().uiFontFamily, store_.config().readerFontFamily);
   library_.setIncludeSampleBook(!store_.config().hideSampleBook);
@@ -431,6 +434,8 @@ void App::render(RefreshHint hint) {
     case OverlayId::CommandPalette: renderCommandPalette(); break;
     case OverlayId::QuickSettings: renderQuickSettings(sys); break;
     case OverlayId::AiHistory: renderAiHistory(); break;
+    case OverlayId::TimeSettings: renderTimeSettings(); break;
+    case OverlayId::TimeZonePicker: renderTimeZonePicker(); break;
     case OverlayId::Keyboard: renderKeyboard(); break;
     case OverlayId::None: break;
   }
@@ -1882,6 +1887,7 @@ bool App::handleHit(const std::string& id, int x, int y) {
   if (id == "adv:ui_scale") { stepUiFontScale(1, true); return true; }
   if (id == "adv:ui_font") { cycleUiFontFamily(); return true; }
   if (id == "adv:reader_font") { cycleReaderFontFamily(); return true; }
+  if (id == "adv:time") { overlay_ = OverlayId::TimeSettings; triggerRedraw(RefreshHint::GrayPartial); return true; }
   if (id == "adv:ai_ctx") { toggleBookAiContext(); return true; }
   if (id == "adv:sample_book") {
     store_.config().hideSampleBook = !store_.config().hideSampleBook;

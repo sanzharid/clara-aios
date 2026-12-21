@@ -74,6 +74,15 @@ class HostPlatform final : public Platform {
     log("[HOST] Sleep triggered");
     if (onEnterSleep_) onEnterSleep_();
   }
+  int64_t currentTime() const override { return fakeEpoch_; }
+  bool setSystemTime(int64_t epoch) override {
+    fakeEpoch_ = epoch;
+    return true;
+  }
+  bool fetchNetworkTime(int64_t& epochOut) override {
+    epochOut = 1797883680;  // 2026-12-21 20:08:00 UTC
+    return true;
+  }
   int sleepCount() const { return sleepCount_; }
   void setOnEnterSleep(std::function<void()> cb) { onEnterSleep_ = std::move(cb); }
   void advanceClock(uint64_t ms) { clockOffsetMs_ += ms; }
@@ -161,6 +170,7 @@ class HostPlatform final : public Platform {
       96, false, false, true, "Wi-Fi", "192.168.1.42", 680, 1200, 14.2f, 32.0f, 35, 20, true, "11:34 AM", "Fri, Dec 18", 3, -61};
   std::vector<std::string> logs_;
   int sleepCount_ = 0;
+  int64_t fakeEpoch_ = 1797883680;
   uint64_t clockOffsetMs_ = 0;
   std::function<void()> onEnterSleep_;
 };

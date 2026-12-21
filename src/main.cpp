@@ -1,5 +1,7 @@
 #include "App.h"
+#include "core/ClockSettings.h"
 #include "net/OtaUpdater.h"
+#include "net/Sntp.h"
 #include "platform/KoboSleepLogic.h"
 #include "platform/KoboWifiLogic.h"
 #include "platform/WifiSignal.h"
@@ -816,6 +818,92 @@ int main(int argc, char** argv) {
     app.store().config().sleepTimeoutMin = 10;
     app.store().saveConfig();
     std::printf("SLEEP_TESTS_PASSED\n");
+  }
+
+  // Time menu: zone rules, zone picker, manual stepping and internet sync
+  {
+    using clara::ClockField;
+    const int64_t winter = 1797883680;  // 2026-12-21 20:08:00 UTC
+    const int64_t summer = 1782072480;  // 2026-06-21 20:08:00 UTC
+    clara::applyTimeZone("Europe/Amsterdam");
+    assert(clara::formatClockTime(winter) == "9:08 PM");
+    assert(clara::formatClockTime(summer) == "10:08 PM");
+    assert(clara::currentOffsetLabel(summer) == "UTC+2");
+    assert(clara::formatClockDate(winter) == "Mon, Dec 21 2026");
+    assert(clara::standardOffsetLabel(*clara::findTimeZone("America/St_Johns")) == "UTC-3:30");
+    assert(clara::standardOffsetLabel(*clara::findTimeZone("Asia/Kathmandu")) == "UTC+5:45");
+    assert(clara::formatClockTime(clara::stepClockField(winter, ClockField::Hour, 1)) == "10:08 PM");
+    assert(clara::stepClockField(winter + 25, ClockField::Minute, -1) == winter - 60);
+    int64_t t = winter + 10 * 86400;  // Dec 31
+    assert(clara::formatClockDate(clara::stepClockField(t, ClockField::Day, 1)) == "Tue, Dec 01 2026");
+    t = clara::stepClockField(t, ClockField::Month, -1);
+    assert(clara::formatClockDate(t) == "Mon, Nov 30 2026");  // Nov has no 31st
+    // Crossing into winter/summer time keeps the wall clock time
+    assert(clara::formatClockTime(clara::stepClockField(t, ClockField::Month, -4)) == "9:08 PM");
+    assert(clara::formatClockDate(clara::stepClockField(0, ClockField::Year, 1)) == "Mon, Jan 01 2024");
+
+    const uint8_t nonce[8] = {1, 2, 3, 4, 5, 6, 7, 8};
+    uint8_t pkt[48] = {0x24, 2};
+    std::memcpy(pkt + 24, nonce, 8);
+    const uint32_t ntp = static_cast<uint32_t>(winter + 2208988800LL);
+    for (int i = 0; i < 4; ++i) pkt[40 + i] = static_cast<uint8_t>(ntp >> (24 - 8 * i));
+    int64_t got = 0;
+    assert(clara::parseSntpReply(pkt, 48, nonce, got) && got == winter);
+    assert(!clara::parseSntpReply(pkt, 47, nonce, got));
+    pkt[24] ^= 1;  // reply to someone else's request
+    assert(!clara::parseSntpReply(pkt, 48, nonce, got));
+    clara::applyTimeZone("");
+
+    auto tap = [&](const std::string& id) {
+      app.render();
+      for (int y = 2; y < clara::Canvas::HEIGHT; y += 4) {
+        for (int x = 2; x < clara::Canvas::WIDTH; x += 4) {
+          if (app.hits().hitTest(x, y) != id) continue;
+          app.handleEvent({clara::InputEvent::Tap, x, y});
+          return true;
+        }
+      }
+      return false;
+    };
+    app.showToast("");
+    app.navigateTo(clara::ScreenId::AdvancedSettings);
+    assert(tap("adv:tab:0"));
+    app.render();
+    clara::hostSaveSnapshot(*platform, "22_advanced_display_time", app.canvas().data());
+    assert(tap("adv:time") && tap("time:close"));
+    assert(tap("__quick_settings"));
+    app.render();
+    clara::hostSaveSnapshot(*platform, "22b_quick_settings_time", app.canvas().data());
+    assert(tap("qs:time") && tap("time:zone"));
+    assert(tap("tz:next"));
+    app.render();
+    clara::hostSaveSnapshot(*platform, "24_time_zone_picker_2", app.canvas().data());
+    assert(tap("tz:prev"));
+    assert(tap("tz:set:Europe/Amsterdam"));
+    assert(app.store().config().timeZone == "Europe/Amsterdam");
+    {
+      clara::DataStore reloaded;
+      reloaded.init(dataDir, booksDir, vaultDir);
+      assert(reloaded.config().timeZone == "Europe/Amsterdam");
+    }
+    assert(clara::formatClockTime(platform->currentTime()) == "9:08 PM");
+    app.render();
+    clara::hostSaveSnapshot(*platform, "23_time_settings", app.canvas().data());
+    assert(tap("time:zone"));
+    app.render();
+    clara::hostSaveSnapshot(*platform, "24_time_zone_picker", app.canvas().data());
+    assert(tap("tz:back"));
+    assert(tap("time:step:hour:+") && tap("time:step:minute:-"));
+    assert(clara::formatClockTime(platform->currentTime()) == "10:07 PM");
+    assert(tap("time:step:year:+"));
+    assert(clara::formatClockDate(platform->currentTime()) == "Tue, Dec 21 2027");
+    assert(tap("time:sync"));
+    app.waitForAsyncIdle();
+    assert(platform->currentTime() == winter);
+    assert(tap("time:zone") && tap("tz:set:") && app.store().config().timeZone.empty());
+    assert(tap("time:close"));
+    app.showToast("");
+    std::printf("TIME_SETTINGS_TESTS_PASSED\n");
   }
 
   // 17. Delete individual items & Clear Generated Data persistence check

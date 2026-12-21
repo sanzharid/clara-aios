@@ -3,6 +3,7 @@
 #include "gfx/Canvas.h"
 
 #include <cstdint>
+#include <ctime>
 #include <string>
 #include <utility>
 #include <vector>
@@ -75,6 +76,10 @@ class Platform {
   virtual void setFrontlight(int brightness, int warmth, bool on) = 0;
   virtual void setWifiEnabled(bool on) = 0;
   virtual void enterSleep() = 0;
+  virtual int64_t currentTime() const { return static_cast<int64_t>(std::time(nullptr)); }
+  // Sets the device clock (and its battery-backed clock). False if not possible.
+  virtual bool setSystemTime(int64_t /*epoch*/) { return false; }
+  virtual bool fetchNetworkTime(int64_t& /*epochOut*/) { return false; }
   virtual bool httpPostJson(const std::string& url,
                             const std::vector<std::pair<std::string, std::string>>& headers,
                             const std::string& body,

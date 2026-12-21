@@ -327,6 +327,8 @@ void App::renderAdvancedSettings(const SystemInfo& sys) {
     drawSettingCard("adv:ai_ctx", "Inline Book AI Context",
                     store_.config().autoContextualizer ? "ON — AI pill & brackets in book" : "OFF — Tap AI buttons when needed",
                     store_.config().autoContextualizer ? "Turn Off" : "Turn On", store_.config().autoContextualizer);
+    drawSettingCard("adv:time", "Time & Time Zone",
+                    sys.timeStr + "  •  " + timeZoneLabel(), "Set");
     drawSettingCard("adv:clear_demo", "Clear Generated & Demo Data",
                     "Deletes notes, transcript, graph & cards",
                     confirmClearDemo_ ? "Confirm?" : "Clear", confirmClearDemo_);
