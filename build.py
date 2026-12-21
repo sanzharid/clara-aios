@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build Clara AIOS v4.1 for Host Tests (--test/--host), Windows Emulator (--emulator), Kobo (--kobo), or Kindle (--kindle)."""
+"""Build Clara AIOS for Host Tests (--test/--host), Windows Emulator (--emulator), Kobo (--kobo), or Kindle (--kindle)."""
 
 from concurrent.futures import ThreadPoolExecutor, as_completed
 import hashlib
@@ -13,11 +13,48 @@ import zlib
 
 ROOT = Path(__file__).resolve().parent
 CROSSMUX_ROOT = Path(os.environ.get("CROSSMUX_ROOT", str(ROOT.parent / "crossmux-kobo")))
-ZIG = CROSSMUX_ROOT / "tools" / "zig" / ("zig.exe" if os.name == "nt" else "zig")
-FBINK = CROSSMUX_ROOT / "FBInk"
-STB_DIR = CROSSMUX_ROOT / "crossmux" / "freeink-sdk" / "libs" / "font" / "FreeInkFont" / "third_party" / "stb"
-MINIZ_DIR = CROSSMUX_ROOT / "crossmux" / "lib" / "miniz" / "third_party"
-ARDUINOJSON_INC = CROSSMUX_ROOT / "deps" / "ArduinoJson" / "src"
+# Pinned dependencies fetched by tools/fetch_deps.py. Used when no crossmux-kobo toolchain is present.
+DEPS_DIR = Path(os.environ.get("CLARA_DEPS_DIR", str(ROOT / "deps")))
+USE_CROSSMUX = "CLARA_DEPS_DIR" not in os.environ and (CROSSMUX_ROOT / "FBInk").is_dir()
+
+if USE_CROSSMUX:
+    FBINK = CROSSMUX_ROOT / "FBInk"
+    STB_DIR = CROSSMUX_ROOT / "crossmux" / "freeink-sdk" / "libs" / "font" / "FreeInkFont" / "third_party" / "stb"
+    MINIZ_DIR = CROSSMUX_ROOT / "crossmux" / "lib" / "miniz" / "third_party"
+    ARDUINOJSON_INC = CROSSMUX_ROOT / "deps" / "ArduinoJson" / "src"
+else:
+    FBINK = DEPS_DIR / "FBInk"
+    STB_DIR = DEPS_DIR / "stb"
+    MINIZ_DIR = DEPS_DIR / "miniz"
+    ARDUINOJSON_INC = DEPS_DIR / "ArduinoJson" / "src"
+
+
+def zig_command() -> list[str]:
+    """Locate Zig: $ZIG, the crossmux-kobo copy, `zig` on PATH, then the `ziglang` pip package."""
+    env_zig = os.environ.get("ZIG")
+    if env_zig:
+        return [env_zig]
+    crossmux_zig = CROSSMUX_ROOT / "tools" / "zig" / ("zig.exe" if os.name == "nt" else "zig")
+    if crossmux_zig.exists():
+        return [str(crossmux_zig)]
+    path_zig = shutil.which("zig")
+    if path_zig:
+        return [path_zig]
+    return [sys.executable, "-m", "ziglang"]
+
+
+def check_deps() -> bool:
+    required = [FBINK / "fbink.c", STB_DIR / "stb_truetype.h", MINIZ_DIR / "miniz.c", ARDUINOJSON_INC / "ArduinoJson.h"]
+    missing = [p for p in required if not p.exists()]
+    if missing:
+        print("Missing build dependencies:", file=sys.stderr)
+        for p in missing:
+            print(f"  {p}", file=sys.stderr)
+        print("Run `python tools/fetch_deps.py` (or set CROSSMUX_ROOT to a crossmux-kobo checkout).", file=sys.stderr)
+        return False
+    return True
+
+
 BUILD = ROOT / "build"
 
 
@@ -97,7 +134,7 @@ def stage_sample_books() -> Path:
     books_dir = ROOT / "preview_books"
     books_dir.mkdir(exist_ok=True)
     for sample in (
-        Path(r"D:\Loon, Paul van\Maanrovers - Paul van Loon.kepub.epub"),
+        *(Path(p) for p in os.environ.get("CLARA_SAMPLE_BOOKS", "").split(os.pathsep) if p),
         CROSSMUX_ROOT / "tools" / "Say Hello to Black Jack Vol 01.cbz",
     ):
         if sample.exists() and not (books_dir / sample.name).exists():
@@ -106,6 +143,9 @@ def stage_sample_books() -> Path:
 
 
 def build_target(mode: str) -> int:
+    if not check_deps():
+        return 1
+    zig = zig_command()
     obj_dir = BUILD / f"obj_{mode}"
     obj_dir.mkdir(parents=True, exist_ok=True)
 
@@ -115,8 +155,8 @@ def build_target(mode: str) -> int:
         sources.append(ROOT / "src" / "platform" / "HostPlatform.cpp")
         target_flags = []
         mode_defines = ["-DCLARA_HOST_PREVIEW=1", "-UNDEBUG"]
-        out_bin = BUILD / "clara_test.exe"
-        extra_libs = ["-lws2_32"]
+        out_bin = BUILD / ("clara_test.exe" if os.name == "nt" else "clara_test")
+        extra_libs = ["-lws2_32"] if os.name == "nt" else ["-lpthread"]
     elif mode == "emulator":
         sources.append(ROOT / "src" / "platform" / "Win32EmulatorPlatform.cpp")
         target_flags = []
@@ -201,7 +241,7 @@ def build_target(mode: str) -> int:
         if obj.exists() and obj.stat().st_mtime >= max(src.stat().st_mtime, newest_hdr):
             return src, obj, 0, ""
         cmd = [
-            str(ZIG),
+            *zig,
             "cc" if is_c else "c++",
             *(c_flags if is_c else cxx_flags),
             *incs,
@@ -234,7 +274,7 @@ def build_target(mode: str) -> int:
     rsp = BUILD / f"objects_{mode}.rsp"
     rsp.write_text("\n".join(str(o).replace("\\", "/") for o in objs), encoding="utf-8")
 
-    link_cmd = [str(ZIG), "c++", *target_flags]
+    link_cmd = [*zig, "c++", *target_flags]
     if mode in {"kobo", "kindle"}:
         link_cmd.extend(["-static", "-Wl,-z,stack-size=2097152", "-Wl,--gc-sections", "-Wl,--strip-all"])
     link_cmd.extend([f"@{rsp}", "-lm", *extra_libs, "-o", str(out_bin)])
