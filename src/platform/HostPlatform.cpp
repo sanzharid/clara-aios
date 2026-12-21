@@ -156,7 +156,7 @@ class HostPlatform final : public Platform {
   const uint8_t* lastFrame_ = nullptr;
   std::queue<InputEvent> queue_;
   SystemInfo sys_{
-      96, false, false, true, "Wi-Fi", "192.168.1.42", 680, 1200, 14.2f, 32.0f, 35, 20, true, "11:34 AM", "Fri, Dec 18"};
+      96, false, false, true, "Wi-Fi", "192.168.1.42", 680, 1200, 14.2f, 32.0f, 35, 20, true, "11:34 AM", "Fri, Dec 18", 3, -61};
   std::vector<std::string> logs_;
   int sleepCount_ = 0;
   std::function<void()> onEnterSleep_;

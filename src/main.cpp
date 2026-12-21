@@ -2,6 +2,7 @@
 #include "net/OtaUpdater.h"
 #include "platform/KoboSleepLogic.h"
 #include "platform/KoboWifiLogic.h"
+#include "platform/WifiSignal.h"
 #include "platform/Platform.h"
 
 #include <csignal>
@@ -130,6 +131,29 @@ int main(int argc, char** argv) {
     ht << "<html><head><title>HTML Book Clip</title></head><body><p>Saved HTML reading test.</p></body></html>";
   }
   writeSyntheticFlatePdf(booksDir + "/Compressed Paper.pdf");
+
+  {
+    // Wi-Fi signal parsing for the status bar
+    const std::string wireless =
+        "Inter-| sta-|   Quality        |   Discarded packets               | Missed | WE\n"
+        " face | tus | link level noise |  nwid  crypt   frag  retry   misc | beacon | 22\n"
+        "  eth1: 0000   10.  -90.  -256        0      0      0      0      0        0\n"
+        " wlan0: 0000   54.  -56.  -256        0      0      0      0      0        0\n"
+        " mlan0: 0000   40.  200.  0           0      0      0      0      0        0\n";
+    auto w = clara::parseProcNetWireless(wireless, "wlan0");
+    assert(w.valid && w.linkQuality == 54 && w.levelDbm == -56);
+    assert(clara::wifiBarsFromSample(w) == 3);
+    auto m = clara::parseProcNetWireless(wireless, "mlan0");
+    assert(m.valid && m.levelDbm == -56);
+    auto e = clara::parseProcNetWireless(wireless, "eth1");
+    assert(clara::wifiBarsFromSample(e) == 0);
+    assert(!clara::parseProcNetWireless(wireless, "wlan9").valid);
+    assert(clara::wifiBarsFromSample(clara::parseProcNetWireless(wireless, "wlan9")) == -1);
+    assert(clara::wifiBarsFromDbm(-40) == 4 && clara::wifiBarsFromDbm(-70) == 2 && clara::wifiBarsFromDbm(-95) == 0);
+    assert(clara::wifiBarsFromQuality(70) == 4 && clara::wifiBarsFromQuality(10) == 1 && clara::wifiBarsFromQuality(0) == 0);
+    assert(clara::parseWpaSignalPollRssi("RSSI=-63\nLINKSPEED=72\nNOISE=9999\n") == -63);
+    assert(clara::parseWpaSignalPollRssi("FAIL\n") == 0);
+  }
 
   clara::QrCode qr;
   assert(qr.encode("http://192.168.1.42:8080") && qr.size() == 25);

@@ -65,6 +65,12 @@ void drawStatusBar(Canvas& canvas, const FontEngine& fonts, UiRegistry& hits,
                    const std::string& leftTitle, const SystemInfo& sys,
                    bool showBack = false);
 
+// Draws Wi-Fi bars, battery (icon + %) and the clock, right-aligned so the
+// clock ends at rightX and everything is vertically centred on centerY.
+// Returns the left edge of what was drawn.
+int drawSystemIndicators(Canvas& canvas, const FontEngine& fonts, int rightX, int centerY,
+                         const SystemInfo& sys, int fontSize = 25);
+
 void drawBottomDock(Canvas& canvas, const FontEngine& fonts, UiRegistry& hits,
                     ScreenId activeScreen);
 

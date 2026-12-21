@@ -93,6 +93,13 @@ class App {
                 std::function<void()> workFn,
                 std::function<void()> finishOnUiFn);
 
+  // Live status bar (clock, battery, Wi-Fi): re-checked once a minute and
+  // redrawn with a small partial refresh only when what it shows changed.
+  std::string statusSig_;
+  int64_t lastStatusMinute_ = -1;
+  uint64_t lastStatusCheckMs_ = 0;
+  void refreshStatusBarIfChanged();
+
   // Toast
   std::string toastMsg_;
   uint64_t toastUntilMs_ = 0;

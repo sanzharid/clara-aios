@@ -26,11 +26,79 @@ void drawStatusBar(Canvas& canvas, const FontEngine& fonts, UiRegistry& hits,
   fonts.drawText(canvas, lx, titleY, leftTitle,
                  {FontStyle::SansBold, 29, color::BLACK, TextAlign::Left, 450});
 
-  std::string rightStr = (sys.wifiConnected ? "Wi-Fi" : "Offline") + std::string("  •  ") +
-                         std::to_string(sys.batteryPct) + "%  •  " + sys.timeStr;
-  fonts.drawText(canvas, Canvas::WIDTH - 32, rightY, rightStr,
-                 {FontStyle::SansRegular, 25, color::INK_MUTED, TextAlign::Right, 430});
-  hits.add("__quick_settings", {Canvas::WIDTH - 460, 0, 460, 84});
+  int indLeft = drawSystemIndicators(canvas, fonts, Canvas::WIDTH - 32, 42, sys, 25);
+  int qsLeft = std::max(lx + 200, indLeft - 24);
+  hits.add("__quick_settings", {qsLeft, 0, Canvas::WIDTH - qsLeft, 84});
+}
+
+int drawSystemIndicators(Canvas& canvas, const FontEngine& fonts, int rightX, int centerY,
+                         const SystemInfo& sys, int fontSize) {
+  int x = rightX;
+
+  // Clock
+  const int timeLh = fonts.lineHeight(FontStyle::SansBold, fontSize);
+  const int timeW = fonts.measureText(sys.timeStr, FontStyle::SansBold, fontSize);
+  fonts.drawText(canvas, x - timeW, centerY - timeLh / 2, sys.timeStr,
+                 {FontStyle::SansBold, fontSize, color::BLACK, TextAlign::Left, 0});
+  x -= timeW + 26;
+
+  // Battery icon: outline + nub, filled in proportion to the charge.
+  const int bw = 40;
+  const int bh = 22;
+  const int nubW = 4;
+  const int bx = x - nubW - bw;
+  const int by = centerY - bh / 2;
+  canvas.drawRect(bx, by, bw, bh, color::BLACK, 2);
+  canvas.fillRect(bx + bw, centerY - 5, nubW, 10, color::BLACK);
+  const int pct = std::clamp(sys.batteryPct, 0, 100);
+  const int innerW = bw - 8;
+  int fillW = (innerW * pct + 50) / 100;
+  if (pct > 0) fillW = std::max(2, fillW);
+  if (fillW > 0) canvas.fillRect(bx + 4, by + 4, fillW, bh - 8, color::BLACK);
+  x = bx - 8;
+
+  // Battery percentage
+  const int pctSize = std::max(16, fontSize - 2);
+  const std::string pctStr = std::to_string(pct) + "%";
+  const int pctLh = fonts.lineHeight(FontStyle::SansRegular, pctSize);
+  const int pctW = fonts.measureText(pctStr, FontStyle::SansRegular, pctSize);
+  fonts.drawText(canvas, x - pctW, centerY - pctLh / 2, pctStr,
+                 {FontStyle::SansRegular, pctSize, color::BLACK, TextAlign::Left, 0});
+  x -= pctW;
+
+  // Charging bolt, left of the percentage.
+  if (sys.charging) {
+    x -= 6;
+    const int bt = centerY - 11;
+    canvas.drawLine(x - 2, bt, x - 10, centerY + 1, color::BLACK, 2);
+    canvas.drawLine(x - 10, centerY + 1, x - 2, centerY + 1, color::BLACK, 2);
+    canvas.drawLine(x - 2, centerY + 1, x - 10, centerY + 11, color::BLACK, 2);
+    x -= 12;
+  }
+  x -= 26;
+
+  // Wi-Fi signal: four rising bars. Unknown strength while connected shows
+  // all bars; offline shows empty bars with a slash through them.
+  const int barW = 6;
+  const int barGap = 3;
+  const int barsW = 4 * barW + 3 * barGap;
+  const int baseY = centerY + 11;
+  const int wx = x - barsW;
+  int bars = 0;
+  if (sys.wifiConnected) bars = (sys.wifiBars < 0) ? 4 : std::clamp(sys.wifiBars, 0, 4);
+  for (int i = 0; i < 4; ++i) {
+    const int h = 7 + i * 5;
+    const int bxi = wx + i * (barW + barGap);
+    if (sys.wifiConnected && i < bars) {
+      canvas.fillRect(bxi, baseY - h, barW, h, color::BLACK);
+    } else {
+      canvas.drawRect(bxi, baseY - h, barW, h, color::BORDER_MED, 1);
+    }
+  }
+  if (!sys.wifiConnected) {
+    canvas.drawLine(wx - 2, baseY - 22, wx + barsW + 2, baseY + 1, color::BLACK, 2);
+  }
+  return wx;
 }
 
 void drawBottomDock(Canvas& canvas, const FontEngine& fonts, UiRegistry& hits,
