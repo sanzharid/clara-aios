@@ -2,6 +2,9 @@
 
 #include <ArduinoJson.h>
 
+static_assert(ARDUINOJSON_STRING_LENGTH_SIZE >= 4,
+              "Gemini replies can exceed 65535 chars: build with -DARDUINOJSON_STRING_LENGTH_SIZE=4");
+
 #include <algorithm>
 #include <cctype>
 #include <set>
@@ -19,8 +22,10 @@ std::string lowerStr(std::string s) {
 
 bool extractInteractionText(const std::string& rawBody, std::string& outText, std::string& outErr) {
   JsonDocument doc;
-  if (deserializeJson(doc, rawBody) != DeserializationError::Ok) {
-    outErr = "Invalid Gemini API JSON";
+  const DeserializationError derr = deserializeJson(doc, rawBody);
+  if (derr) {
+    outErr = std::string("Invalid Gemini API JSON (") + derr.c_str() + ", " +
+             std::to_string(rawBody.size()) + " bytes)";
     return false;
   }
   if (doc["error"].is<JsonObjectConst>()) {
