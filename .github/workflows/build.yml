@@ -1,0 +1,85 @@
+name: Build
+
+on:
+  push:
+    branches: [main, clara-2e, kindle-pw3]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  host-tests:
+    name: Host tests (Linux)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install Zig
+        run: pip install -r requirements-build.txt
+      - name: Cache dependencies
+        uses: actions/cache@v4
+        with:
+          path: deps
+          key: deps-${{ hashFiles('tools/fetch_deps.py') }}
+      - name: Fetch dependencies
+        run: python tools/fetch_deps.py
+      - name: Build and run host tests
+        run: python build.py --test
+      - name: Upload UI previews
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ui-previews
+          path: preview_out/*.png
+          if-no-files-found: ignore
+
+  device:
+    name: ${{ matrix.device }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - device: kobo-clara-2e
+            target: kobo
+            pack_flag: ""
+            binary: clara-aios
+            zip: clara-ota.zip
+          - device: kindle-pw3
+            target: kindle
+            pack_flag: "--kindle"
+            binary: clara-aios-kindle
+            zip: clara-ota-kindle.zip
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install Zig
+        run: pip install -r requirements-build.txt
+      - name: Cache dependencies
+        uses: actions/cache@v4
+        with:
+          path: deps
+          key: deps-${{ hashFiles('tools/fetch_deps.py') }}
+      - name: Fetch dependencies
+        run: python tools/fetch_deps.py
+      - name: Cross-compile
+        run: python build.py --${{ matrix.target }}
+      - name: Package OTA zip
+        run: python ota_push.py --pack-only ${{ matrix.pack_flag }}
+      - name: Checksums
+        run: |
+          cd build
+          sha256sum ${{ matrix.binary }} ${{ matrix.zip }} | tee SHA256SUMS.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.device }}
+          path: |
+            build/${{ matrix.binary }}
+            build/${{ matrix.zip }}
+            build/SHA256SUMS.txt

@@ -100,25 +100,27 @@ This installs `/mnt/us/clara/` and the KUAL menu entry `/mnt/us/extensions/clara
 
 ## Building from Source
 
-`build.py` looks for the companion `crossmux-kobo` toolchain directory adjacent to this repo (or via the `CROSSMUX_ROOT` environment variable), containing Zig, FBInk, `stb`, `miniz`, `ArduinoJson`, static `curl`, and `cacert.pem`.
+Builds run on Linux, macOS or Windows with Python 3.10+ and `git`. Zig comes from the `ziglang` pip package, and the other dependencies (FBInk, miniz, stb_truetype, ArduinoJson) are fetched at pinned commits / SHA-256 by `tools/fetch_deps.py` into `deps/`.
 
 ```bash
-# Optional: point to your toolchain directory
-export CROSSMUX_ROOT=/path/to/crossmux-kobo
+pip install -r requirements-build.txt   # Zig 0.15.2
+python tools/fetch_deps.py              # pinned deps into ./deps
 
-# Run host unit tests
+# Build and run host unit tests (renders UI previews into preview_out/)
 python build.py --test
 
-# Cross-compile for Kobo Clara 2E
-python build.py --kobo
-
-# Cross-compile for Kindle Paperwhite 3
-python build.py --kindle
+# Cross-compile static ARMv7 binaries
+python build.py --kobo      # build/clara-aios
+python build.py --kindle    # build/clara-aios-kindle
 
 # Package OTA zip archives only
 python ota_push.py --pack-only
 python ota_push.py --pack-only --kindle
 ```
+
+If a `crossmux-kobo` toolchain directory sits next to this repo (or `CROSSMUX_ROOT` points to one), `build.py` uses it instead of `deps/`. Set `CLARA_DEPS_DIR` to force a specific deps directory, `ZIG` to use a specific Zig binary, and `CLARA_SAMPLE_BOOKS` (path-separated list) to add sample books to host previews.
+
+GitHub Actions (`.github/workflows/build.yml`) runs the host tests and builds both device binaries and OTA zips on every push and pull request; download them from the run's artifacts.
 
 ---
 

@@ -10,9 +10,16 @@
 #include <memory>
 
 #if defined(CLARA_HOST_PREVIEW)
+#if defined(_WIN32)
 #define WIN32_LEAN_AND_MEAN
 #include <winsock2.h>
 #include <ws2tcpip.h>
+#else
+#include <arpa/inet.h>
+#include <netinet/in.h>
+#include <sys/socket.h>
+#include <unistd.h>
+#endif
 
 #include "gfx/QrCode.h"
 #include "miniz.h"
@@ -38,10 +45,15 @@ void hostSetOnEnterSleep(Platform& p, std::function<void()> cb);
 namespace {
 
 std::string sendRawHttpLocal(int port, const std::string& req) {
+#if defined(_WIN32)
   WSADATA wd{};
   WSAStartup(MAKEWORD(2, 2), &wd);
   SOCKET s = ::socket(AF_INET, SOCK_STREAM, 0);
   assert(s != INVALID_SOCKET);
+#else
+  int s = ::socket(AF_INET, SOCK_STREAM, 0);
+  assert(s >= 0);
+#endif
   sockaddr_in addr{};
   addr.sin_family = AF_INET;
   addr.sin_port = htons(static_cast<uint16_t>(port));
@@ -60,7 +72,11 @@ std::string sendRawHttpLocal(int port, const std::string& req) {
   while ((n = ::recv(s, buf, sizeof(buf), 0)) > 0) {
     resp.append(buf, static_cast<size_t>(n));
   }
+#if defined(_WIN32)
   ::closesocket(s);
+#else
+  ::close(s);
+#endif
   return resp;
 }
 
