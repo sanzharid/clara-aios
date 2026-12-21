@@ -158,6 +158,7 @@ void App::openBook(const std::string& bookId, int chapterIdx) {
   activeBookId_ = b->id;
   paletteBookId_.clear();
   library_.setLastBookId(b->id);
+  libraryPage_ = 0;  // where this book is listed from now on
   if (b->isImageBook) {
     mangaZoom_ = 1.0f;
     mangaPanX_ = 0;
@@ -510,6 +511,7 @@ void App::tick() {
     toastMsg_.clear();
     triggerRedraw(RefreshHint::FastPartial);
   }
+  makeNextCover();
   refreshStatusBarIfChanged();
   if (needsRedraw_) {
     render(pendingHint_);

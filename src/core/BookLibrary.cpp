@@ -401,6 +401,7 @@ void BookLibrary::seedBuiltinBook() {
 void BookLibrary::rescan() {
   books_.clear();
   imageSizes_.clear();
+  covers_.clear();
   if (includeSampleBook_) seedBuiltinBook();
   scanBooksDir();
   loadProgress();
@@ -526,25 +527,28 @@ size_t BookLibrary::visibleBookCount() const {
   }));
 }
 
+namespace {
+std::string findOpf(mz_zip_archive& zip) {
+  std::string container;
+  if (readZipEntry(zip, "META-INF/container.xml", container)) {
+    const size_t p = container.find("full-path=");
+    const std::string path = p != std::string::npos ? extractXmlAttr(container.substr(p), "full-path") : std::string();
+    if (!path.empty()) return path;
+  }
+  const mz_uint num = mz_zip_reader_get_num_files(&zip);
+  for (mz_uint i = 0; i < num; ++i) {
+    mz_zip_archive_file_stat st{};
+    if (mz_zip_reader_file_stat(&zip, i, &st) && endsWith(toLower(st.m_filename), ".opf")) return st.m_filename;
+  }
+  return {};
+}
+}  // namespace
+
 bool BookLibrary::loadEpub(BookEntry& book) {
   mz_zip_archive zip{};
   if (!mz_zip_reader_init_file(&zip, book.path.c_str(), 0)) return false;
 
-  std::string containerXml, opfPath;
-  if (readZipEntry(zip, "META-INF/container.xml", containerXml)) {
-    size_t p = containerXml.find("full-path=");
-    if (p != std::string::npos) opfPath = extractXmlAttr(containerXml.substr(p), "full-path");
-  }
-  if (opfPath.empty()) {
-    mz_uint num = mz_zip_reader_get_num_files(&zip);
-    for (mz_uint i = 0; i < num; ++i) {
-      mz_zip_archive_file_stat st{};
-      if (mz_zip_reader_file_stat(&zip, i, &st) && endsWith(toLower(st.m_filename), ".opf")) {
-        opfPath = st.m_filename;
-        break;
-      }
-    }
-  }
+  const std::string opfPath = findOpf(zip);
   if (opfPath.empty()) {
     mz_zip_reader_end(&zip);
     return false;
@@ -698,7 +702,7 @@ bool BookLibrary::loadSingleImage(BookEntry& book) {
   return true;
 }
 
-bool BookLibrary::loadFb2(BookEntry& book) {
+bool BookLibrary::loadFb2(BookEntry& book, std::string* coverId) {
   std::string xml;
   if (endsWith(toLower(book.path), ".zip")) {
     mz_zip_archive zip{};
@@ -736,6 +740,18 @@ bool BookLibrary::loadFb2(BookEntry& book) {
     const std::string id = markupAttr(xml.substr(p + 1, gt - p - 1), "id");
     if (!id.empty()) book.embeddedImages[id] = decodeBase64(xml.substr(gt + 1, end - gt - 1));
     p = end;
+  }
+
+  if (coverId) {  // only the cover is wanted
+    const size_t from = xml.find("<coverpage");
+    const size_t img = from == std::string::npos ? from : xml.find("<image", from);
+    const size_t gt = img == std::string::npos ? img : xml.find('>', img);
+    if (gt == std::string::npos) return false;
+    const std::string tag = xml.substr(img + 1, gt - img - 1);
+    const size_t hash = tag.find('#');
+    if (hash == std::string::npos) return false;
+    *coverId = tag.substr(hash + 1, tag.find_first_of("\"'", hash) - hash - 1);
+    return true;
   }
 
   // Every <section> starts a chapter. One that only holds a title ("Part One") is
@@ -1180,6 +1196,7 @@ void BookLibrary::loadProgress() {
     for (JsonObjectConst h : bo["highlights"].as<JsonArrayConst>()) {
       b.highlights.push_back({h["chapter"] | 0, h["start"] | 0u, h["end"] | 0u, h["text"] | "", h["note"] | ""});
     }
+    b.openOrder = bo["opened"] | (b.id == lastBookId_ ? 1 : 0);
     b.paceBytes = bo["paceBytes"] | 0.0f;
     b.paceSeconds = bo["paceSeconds"] | 0.0f;
   }
@@ -1202,6 +1219,7 @@ void BookLibrary::saveProgress() {
     bo["page"] = b.legacyPage >= 0 ? b.legacyPage : b.currentPage;
     if (b.legacyPage < 0) bo["offset"] = b.currentOffset;
     bo["progress"] = b.progressPct;
+    if (b.openOrder > 0) bo["opened"] = b.openOrder;
     if (b.readMark >= 0) bo["read"] = b.readMark == 1;
     if (b.hidden) bo["hidden"] = true;
     if (b.keepInBooks) bo["asBook"] = true;
@@ -1236,6 +1254,189 @@ void BookLibrary::saveProgress() {
     if (!ofs.flush()) return;
   }
   fs::rename(tmp, path, ec);
+}
+
+void BookLibrary::setLastBookId(const std::string& id) {
+  lastBookId_ = id;
+  int latest = 0;
+  for (const auto& b : books_) latest = std::max(latest, b.openOrder);
+  if (BookEntry* b = findById(id)) b->openOrder = latest + 1;
+}
+
+// Saved covers: "CLRCOV1", the book file's stamp, title, author and size, one per line,
+// then the pixels.
+namespace {
+
+std::string fileStamp(const std::string& path) {
+  std::error_code ec;
+  const auto size = fs::file_size(path, ec);
+  if (ec) return "missing";
+  const auto time = fs::last_write_time(path, ec);
+  return std::to_string(size) + "." + std::to_string(static_cast<long long>(time.time_since_epoch().count()));
+}
+
+std::string oneLine(std::string s) {
+  std::replace(s.begin(), s.end(), '\n', ' ');
+  std::replace(s.begin(), s.end(), '\r', ' ');
+  return s;
+}
+
+BookCover shrinkToCover(const std::vector<uint8_t>& gray, int w, int h, int maxW, int maxH) {
+  BookCover out;
+  const double scale = std::min({1.0, static_cast<double>(maxW) / w, static_cast<double>(maxH) / h});
+  out.w = std::max(1, static_cast<int>(w * scale));
+  out.h = std::max(1, static_cast<int>(h * scale));
+  out.gray.resize(static_cast<size_t>(out.w) * out.h);
+  for (int y = 0; y < out.h; ++y) {
+    const int y0 = static_cast<int>(static_cast<int64_t>(y) * h / out.h);
+    const int y1 = std::max(y0 + 1, static_cast<int>(static_cast<int64_t>(y + 1) * h / out.h));
+    for (int x = 0; x < out.w; ++x) {
+      const int x0 = static_cast<int>(static_cast<int64_t>(x) * w / out.w);
+      const int x1 = std::max(x0 + 1, static_cast<int>(static_cast<int64_t>(x + 1) * w / out.w));
+      uint64_t sum = 0;
+      for (int j = y0; j < y1; ++j) {
+        for (int i = x0; i < x1; ++i) sum += gray[static_cast<size_t>(j) * w + i];
+      }
+      out.gray[static_cast<size_t>(y) * out.w + x] = static_cast<uint8_t>(sum / (static_cast<uint64_t>(y1 - y0) * (x1 - x0)));
+    }
+  }
+  return out;
+}
+
+}  // namespace
+
+std::string BookLibrary::coverPath(const BookEntry& book) const {
+  return (fs::path(dataDir_) / "covers" / (book.id + ".cover")).string();
+}
+
+void BookLibrary::saveCover(const BookEntry& book, const BookCover& cover) const {
+  std::error_code ec;
+  fs::create_directories(fs::path(dataDir_) / "covers", ec);
+  std::ofstream ofs(coverPath(book), std::ios::binary | std::ios::trunc);
+  ofs << "CLRCOV1\n" << fileStamp(book.path) << '\n' << oneLine(book.title) << '\n' << oneLine(book.author) << '\n'
+      << cover.w << ' ' << cover.h << '\n';
+  ofs.write(reinterpret_cast<const char*>(cover.gray.data()), static_cast<std::streamsize>(cover.gray.size()));
+}
+
+const BookCover* BookLibrary::cover(BookEntry& book) {
+  auto it = covers_.find(book.id);
+  if (it != covers_.end()) return &it->second;
+  if (book.path.empty()) return &covers_[book.id];
+  std::ifstream ifs(coverPath(book), std::ios::binary);
+  std::string magic, stamp, title, author, size;
+  if (!std::getline(ifs, magic) || magic != "CLRCOV1" || !std::getline(ifs, stamp) || stamp != fileStamp(book.path) ||
+      !std::getline(ifs, title) || !std::getline(ifs, author) || !std::getline(ifs, size)) {
+    return nullptr;
+  }
+  BookCover c;
+  if (std::sscanf(size.c_str(), "%d %d", &c.w, &c.h) != 2 || c.w < 0 || c.h < 0 || c.w > kCoverW || c.h > kCoverH) return nullptr;
+  c.gray.resize(static_cast<size_t>(c.w) * c.h);
+  if (!c.gray.empty() && !ifs.read(reinterpret_cast<char*>(c.gray.data()), static_cast<std::streamsize>(c.gray.size()))) return nullptr;
+  if (!title.empty()) book.title = title;
+  if (!author.empty()) book.author = author;
+  return &(covers_[book.id] = std::move(c));
+}
+
+void BookLibrary::makeCover(BookEntry& book) {
+  // Saved as "no cover" first: if a damaged picture stops the app, it isn't tried again.
+  covers_[book.id] = {};
+  saveCover(book, {});
+  std::string encoded;
+  const bool found = findCover(book, encoded);
+  int w = 0, h = 0;
+  std::vector<uint8_t> gray;
+  const auto* bytes = reinterpret_cast<const uint8_t*>(encoded.data());
+  if (found && imageDimensions(bytes, encoded.size(), w, h) && w > 0 && h > 0 &&
+      static_cast<int64_t>(w) * h <= 40'000'000 && decodeImageToGray(bytes, encoded.size(), gray, w, h) &&
+      gray.size() >= static_cast<size_t>(w) * h) {
+    covers_[book.id] = shrinkToCover(gray, w, h, kCoverW, kCoverH);
+  }
+  saveCover(book, covers_[book.id]);
+}
+
+// The encoded cover picture. Also picks up the title and author on the way.
+bool BookLibrary::findCover(BookEntry& book, std::string& encoded) const {
+  if (book.format == "IMG") return readFileBytes(book.path, encoded);
+  if (book.format == "CBZ") {
+    BookEntry copy;
+    copy.path = book.path;
+    BookLibrary reader;
+    if (!reader.loadCbzOrZip(copy) || copy.imageEntries.empty()) return false;
+    mz_zip_archive zip{};
+    if (!mz_zip_reader_init_file(&zip, book.path.c_str(), 0)) return false;
+    const bool ok = readZipEntry(zip, copy.imageEntries.front(), encoded);
+    mz_zip_reader_end(&zip);
+    return ok;
+  }
+  if (book.format == "FB2") {
+    BookEntry copy;
+    copy.path = book.path;
+    copy.title = book.title;
+    copy.author = book.author;
+    copy.format = book.format;
+    BookLibrary reader;
+    std::string id;
+    if (!reader.loadFb2(copy, &id)) return false;
+    book.title = copy.title;
+    book.author = copy.author;
+    auto it = copy.embeddedImages.find(id);
+    if (it == copy.embeddedImages.end()) return false;
+    encoded = it->second;
+    return true;
+  }
+  if (book.format != "EPUB" && book.format != "KEPUB") return false;
+
+  mz_zip_archive zip{};
+  if (!mz_zip_reader_init_file(&zip, book.path.c_str(), 0)) return false;
+  const std::string opfPath = findOpf(zip);
+  std::string opf;
+  bool ok = false;
+  if (!opfPath.empty() && readZipEntry(zip, opfPath, opf)) {
+    const std::string title = extractTagInner(opf, "title"), author = extractTagInner(opf, "creator");
+    if (!title.empty()) book.title = title;
+    if (!author.empty()) book.author = author;
+
+    // Best first: marked as the cover, named by the old "cover" tag, called something with cover.
+    std::string marked, named, called, coverId, firstRef, anchor;
+    std::map<std::string, std::string> hrefs;
+    for (size_t lt = opf.find('<'); lt != std::string::npos; lt = opf.find('<', lt + 1)) {
+      const size_t gt = opf.find('>', lt);
+      if (gt == std::string::npos) break;
+      const std::string tag = opf.substr(lt + 1, gt - lt - 1);
+      std::string name = toLower(tag.substr(0, tag.find_first_of(" \t\r\n/")));
+      if (const size_t colon = name.find(':'); colon != std::string::npos) name.erase(0, colon + 1);
+      if (name == "meta" && toLower(markupAttr(tag, "name")) == "cover") coverId = markupAttr(tag, "content");
+      if (name == "itemref" && firstRef.empty()) firstRef = markupAttr(tag, "idref");
+      if (name != "item") continue;
+      const std::string id = markupAttr(tag, "id"), href = decodeEntities(markupAttr(tag, "href"));
+      hrefs[id] = href;
+      if (markupAttr(tag, "media-type").rfind("image/", 0) != 0) continue;
+      if ((" " + markupAttr(tag, "properties") + " ").find(" cover-image ") != std::string::npos) marked = href;
+      if (called.empty() && toLower(id + " " + href).find("cover") != std::string::npos) called = href;
+    }
+    if (hrefs.count(coverId)) named = hrefs[coverId];
+    const std::string dir = dirOf(opfPath);
+    for (const std::string& href : {marked, named, called}) {
+      if (ok || href.empty()) continue;
+      int w = 0, h = 0;
+      ok = readZipEntry(zip, resolveHref(dir, href, anchor), encoded) &&
+           imageDimensions(reinterpret_cast<const uint8_t*>(encoded.data()), encoded.size(), w, h);
+    }
+    // Otherwise the picture on the first page.
+    std::string html;
+    if (!ok && hrefs.count(firstRef)) {
+      const std::string page = resolveHref(dir, hrefs[firstRef], anchor);
+      if (readZipEntry(zip, page, html)) {
+        for (const auto& b : parseMarkup(toUtf8(html), {}).blocks) {
+          if (b.kind != BlockKind::Image) continue;
+          ok = readZipEntry(zip, resolveHref(dirOf(page), b.image, anchor), encoded);
+          break;
+        }
+      }
+    }
+  }
+  mz_zip_reader_end(&zip);
+  return ok;
 }
 
 }  // namespace clara

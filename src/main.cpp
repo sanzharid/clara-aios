@@ -149,15 +149,24 @@ void writeReaderTestBooks(const std::string& booksDir) {
           longParagraphs("Beta", 20) + "<ul><li>first item</li><li><p>second item</p></li></ul></body></html>");
   add("OPS/text/two.xhtml", "<html><body><h1>Second</h1>" + longParagraphs("Gamma", 25) + "</body></html>");
   add("OPS/img/pic.png", std::string(static_cast<const char*>(png), pngLen));
+  std::string base64;
+  for (size_t i = 0; i < pngLen; i += 3) {
+    static const char* kDigits = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    const auto* p = static_cast<const unsigned char*>(png);
+    const size_t n = std::min<size_t>(3, pngLen - i);
+    const unsigned v = (p[i] << 16) | (n > 1 ? p[i + 1] << 8 : 0) | (n > 2 ? p[i + 2] : 0);
+    for (size_t k = 0; k < 4; ++k) base64 += k <= n ? kDigits[(v >> (18 - 6 * k)) & 63] : '=';
+  }
   mz_free(png);
   assert(mz_zip_writer_finalize_archive(&zip) && mz_zip_writer_end(&zip));
 
   std::ofstream fb(booksDir + "/Cyrillic.fb2", std::ios::binary);
   fb << "<?xml version=\"1.0\" encoding=\"windows-1251\"?><FictionBook><description><title-info><book-title>"
-        "\xCA\xED\xE8\xE3\xE0</book-title></title-info></description><body>"
+        "\xCA\xED\xE8\xE3\xE0</book-title><coverpage><image l:href=\"#c.png\"/></coverpage></title-info></description><body>"
         "<section><title><p>Part One</p></title><section><title><p>\xC3\xEB\xE0\xE2\xE0 1</p></title>"
         "<p><emphasis>\xCF\xF0\xE8\xE2\xE5\xF2</emphasis>, \xEC\xE8\xF0.</p></section>"
-        "<section><title><p>Two</p></title><p>More text.</p></section></section></body></FictionBook>";
+        "<section><title><p>Two</p></title><p>More text.</p></section></section></body><binary id=\"c.png\" content-type=\"image/png\">"
+     << base64 << "</binary></FictionBook>";
 }
 
 // Library shelves, read marks, hiding, and the menu that opens when a book is held.
@@ -320,6 +329,48 @@ void testLibrary(clara::App& app, clara::Platform& platform, const std::string& 
   app.navigateTo(ScreenId::Workspace);
   app.handleEvent({InputEvent::LongPress, 500, 500});
   assert(shown("pal:act:daemon") && shown("pal:act:vibe") && tap("pal:close"));
+
+  // Covers and real titles appear by themselves, one per tick, and are kept for next time
+  {
+    std::filesystem::remove_all(dataDir + "/covers");
+    app.library().rescan();
+    assert(find("Reader Test.epub")->title == "Reader Test" && app.library().cover(*find("Reader Test.epub")) == nullptr);
+    app.navigateTo(ScreenId::Library);
+    assert(tap("lib:shelf:0"));
+    for (int page = 0; page < 5; ++page) {
+      for (int i = 0; i < 8; ++i) app.tick();
+      tap("lib:next");
+    }
+    const BookCover* c = app.library().cover(*find("Reader Test.epub"));
+    assert(c && c->w == 40 && c->h == 30 && c->gray[0] == 0x20 && find("Reader Test.epub")->title == "Café Stories");
+    assert(app.library().cover(*find("Cyrillic.fb2"))->w == 40 && find("Cyrillic.fb2")->title == "Книга");
+    assert(app.library().cover(*find("Compressed Paper.pdf"))->gray.empty());
+    assert(!find("Reader Test.epub")->loaded);
+    app.library().makeCover(*find("Short Comic.zip"));
+    assert(app.library().cover(*find("Short Comic.zip"))->w == 16);
+
+    BookLibrary again;
+    again.init(dataDir, booksDir);
+    BookEntry* b = again.findById(epub);
+    assert(again.cover(*b) && again.cover(*b)->w == 40 && b->title == "Café Stories");
+    std::ofstream(dataDir + "/covers/" + epub + ".cover") << "CLRCOV1\nold\n\n\n9999 9999\n";  // stale or damaged
+    again.rescan();
+    assert(again.cover(*again.findById(epub)) == nullptr);
+  }
+
+  // The book opened last comes first
+  app.openBook(fb2);
+  app.openBook(epub);
+  app.navigateTo(ScreenId::Library);
+  app.render();
+  assert(app.hits().hitTest(400, 300) == "lib:open:" + epub && app.hits().hitTest(400, 540) == "lib:open:" + fb2);
+  for (int i = 0; i < 8; ++i) app.tick();
+  shot("54_library_covers");
+  {
+    BookLibrary again;
+    again.init(dataDir, booksDir);
+    assert(again.findById(epub)->openOrder > again.findById(fb2)->openOrder && again.findById(fb2)->openOrder > 0);
+  }
 
   // Largest interface text still fits the cards
   app.navigateTo(ScreenId::Library);

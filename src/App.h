@@ -253,6 +253,8 @@ class App {
 
   void renderLibrary(const SystemInfo& sys);
   std::vector<const BookEntry*> libraryListing() const;
+  bool coversChanged_ = false;
+  void makeNextCover();
   void renderCopilot(const SystemInfo& sys);
   void renderNotebook(const SystemInfo& sys);
   void renderAudioPods(const SystemInfo& sys);
