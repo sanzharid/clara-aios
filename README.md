@@ -81,24 +81,19 @@ This installs `/mnt/us/clara/` and the KUAL menu entry `/mnt/us/extensions/clara
    - Verify the SHA-256 digest and validate that `clara-aios` is a static 32-bit ARM ELF executable (no `PT_INTERP`).
    - Save a `.bak` backup of the previous binary, apply the update atomically, and restart automatically.
 
-### Publishing a Release (for devices to pick up)
-Devices only see **stable, non-draft** releases whose tag ends in `-clara-2e` or `-kindle-pw3`, and only install assets with exactly the names above. `release.py` produces both releases in that shape:
+### Publishing a Release (automatic)
+**Releases are hands-off.** Every push to `main` that changes the app (`src/`, `assets/`, build or packaging scripts) runs the **Release** workflow (`.github/workflows/release.yml`). It runs the host tests, builds both devices, and publishes `v<next>-clara-2e` and `v<next>-kindle-pw3`. Devices then offer the update under **System Update**. Docs-only or CI-only pushes don't release.
+
+`<next>` is the newest published version with its last number bumped (`4.4` → `4.4.1` → `4.4.2`). For a bigger jump, set it once with `python release.py --bump 4.5`, commit and push; the next release uses 4.5 and patches continue from there. Release notes list the commits since the previous release.
+
+Devices only see **stable, non-draft** releases whose tag ends in `-clara-2e` or `-kindle-pw3`, and only install assets with exactly the names above. `release.py` checks each binary carries the version it is released as (otherwise devices would install it and keep offering the same update) and refuses to reuse an existing tag. Each release is created as a draft, the zip, binary and `SHA256SUMS` are uploaded, and only then is it published, so a device never sees a half-uploaded release.
+
+Running it by hand still works (needs `GH_TOKEN`/`GITHUB_TOKEN` or `gh auth login`):
 
 ```bash
-# 1. Bump the single version source (src/net/OtaUpdater.h), then commit and push
-python release.py --bump 4.4
-git commit -am "Bump to 4.4" && git push
-
-# 2. Build both targets and check what will be uploaded (files land in dist/<tag>/)
-python release.py --build --dry-run
-
-# 3. Publish v4.4-clara-2e and v4.4-kindle-pw3 (needs GH_TOKEN/GITHUB_TOKEN or `gh auth login`)
-python release.py --build [--notes notes.md] [--targets kobo|kindle]
+python release.py --auto-version --dry-run   # build both, stage files in dist/<tag>/, publish nothing
+python release.py --auto-version             # build and publish
 ```
-
-Instead of step 3 you can publish from GitHub: **Actions → Release → Run workflow** on `main`. It runs the host tests, then the same `release.py --build` with the repo's token.
-
-The script refuses to publish if a binary was built with a different version than the tag (otherwise devices would install it and keep offering the same update), if the tag already exists, or if the commit isn't pushed. Each release is created as a draft, the zip, binary and `SHA256SUMS` are uploaded, and only then is it published, so a device never sees a half-uploaded release.
 
 ### Local Wi-Fi Push & Pull URL Fallback
 - **Push from PC:**

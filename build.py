@@ -4,6 +4,7 @@
 from concurrent.futures import ThreadPoolExecutor, as_completed
 import hashlib
 import os
+import re
 from pathlib import Path
 import shutil
 import struct
@@ -204,6 +205,13 @@ def build_target(mode: str) -> int:
         "-DARDUINOJSON_ENABLE_STD_STRING=1",
         *mode_defines,
     ]
+    # release.py sets CLARA_VERSION to stamp an automatic release version into the binary
+    # without editing src/net/OtaUpdater.h (whose CLARA_VERSION_STR is only the default).
+    version_override = os.environ.get("CLARA_VERSION", "").strip()
+    if version_override:
+        if not re.fullmatch(r"\d+(\.\d+){1,3}", version_override):
+            raise SystemExit(f"CLARA_VERSION must be dotted numbers, got {version_override!r}")
+        common_defs.append(f'-DCLARA_VERSION_STR="{version_override}"')
     c_flags = [
         *target_flags,
         "-std=gnu11",
@@ -232,7 +240,8 @@ def build_target(mode: str) -> int:
     newest_hdr = max((h.stat().st_mtime for h in (ROOT / "src").rglob("*.h")), default=0.0)
 
     def obj_for(src: Path) -> Path:
-        h = hashlib.sha1(str(src).encode("utf-8")).hexdigest()[:10]
+        # Objects built with a different version stamp must not be reused.
+        h = hashlib.sha1(f"{src}|{version_override}".encode("utf-8")).hexdigest()[:10]
         return obj_dir / f"{src.stem}.{h}.o"
 
     def compile_one(src: Path) -> tuple[Path, Path, int, str]:
