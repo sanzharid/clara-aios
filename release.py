@@ -18,6 +18,9 @@ Usage:
   python release.py --build               # build, stage and publish both releases
   python release.py --targets kindle      # only one device
 
+Or run the "Release" workflow in GitHub Actions (Actions tab > Release > Run workflow),
+which does the same build-and-publish with the repo's own token.
+
 Publishing needs a token with contents:write on the repo, from GH_TOKEN, GITHUB_TOKEN or
 `gh auth token`. Releases are created as drafts, filled with assets, then published, so a
 device never sees a release that is missing its checksum file.
@@ -246,7 +249,8 @@ def main() -> int:
         if not args.allow_dirty and git("status", "--porcelain", "--untracked-files=no"):
             die("Working tree has uncommitted changes. Commit them first (or pass --allow-dirty).")
         commit = git("rev-parse", "HEAD")
-        if not git("branch", "-r", "--contains", commit):
+        # In GitHub Actions the checkout is the pushed commit itself, so skip the remote check.
+        if not os.environ.get("GITHUB_ACTIONS") and not git("branch", "-r", "--contains", commit):
             die(f"Commit {commit[:12]} is not pushed to any remote branch. Push it first.")
 
     staged = {t: stage_target(t, version, args.build) for t in targets}

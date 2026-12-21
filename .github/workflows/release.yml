@@ -1,0 +1,46 @@
+name: Release
+
+# Builds both devices from the selected branch (normally main) and publishes the
+# v<version>-clara-2e and v<version>-kindle-pw3 GitHub releases that devices pull over OTA.
+# The version comes from CLARA_VERSION_STR in src/net/OtaUpdater.h; bump it first
+# (python release.py --bump X) or the run fails because the tags already exist.
+on:
+  workflow_dispatch:
+    inputs:
+      targets:
+        description: "Devices to release (kobo,kindle)"
+        default: "kobo,kindle"
+        required: true
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install Zig
+        run: pip install -r requirements-build.txt
+      - name: Fetch dependencies
+        run: python tools/fetch_deps.py
+      - name: Host tests
+        run: python build.py --test
+      - name: Build and publish releases
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TARGETS: ${{ inputs.targets }}
+        run: python release.py --build --targets "$TARGETS"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: release-files
+          path: dist/
+          if-no-files-found: ignore
