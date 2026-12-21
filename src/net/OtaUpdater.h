@@ -9,7 +9,7 @@
 // carries kClaraVersionMarker, so a device never installs a build that still reports
 // an older version (which would make it offer the same update again forever).
 #ifndef CLARA_VERSION_STR
-#define CLARA_VERSION_STR "4.3"
+#define CLARA_VERSION_STR "4.4"
 #endif
 
 namespace clara {

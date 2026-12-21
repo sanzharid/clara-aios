@@ -144,7 +144,7 @@ KUAL_CONFIG_XML = """<?xml version="1.0" encoding="UTF-8"?>
 <extension>
     <information>
         <name>Clara AIOS</name>
-        <version>4.1</version>
+        <version>4.4</version>
         <author>Clara AIOS</author>
         <id>ClaraAIOS</id>
     </information>
