@@ -10,55 +10,97 @@ namespace fs = std::filesystem;
 
 namespace clara {
 
+std::vector<const BookEntry*> App::libraryListing() const {
+  std::vector<const BookEntry*> out;
+  for (const auto& b : library_.books()) {
+    if (b.hidden != (libraryShelf_ == 3)) continue;
+    if (!b.hidden && static_cast<int>(b.shelf()) != libraryShelf_) continue;
+    if (libraryShelf_ != 2 && libraryStatus_ != 0 && b.isRead() != (libraryStatus_ == 2)) continue;
+    out.push_back(&b);
+  }
+  return out;
+}
+
 void App::renderLibrary(const SystemInfo& sys) {
   ui::drawStatusBar(canvas_, fonts_, hits_, "Library & Manga", sys, true);
 
-  ui::drawButton(canvas_, fonts_, hits_, "lib:filter:0", 32, 102, 148, 72, "All", libraryFilter_ == 0, IconKind::Book, false, 25, 14);
-  ui::drawButton(canvas_, fonts_, hits_, "lib:filter:1", 194, 102, 168, 72, "Books", libraryFilter_ == 1, IconKind::Book, false, 25, 14);
-  ui::drawButton(canvas_, fonts_, hits_, "lib:filter:2", 376, 102, 176, 72, "Manga", libraryFilter_ == 2, IconKind::Image, false, 25, 14);
-  ui::drawButton(canvas_, fonts_, hits_, "lib:rescan", Canvas::WIDTH - 262, 102, 230, 72, "Rescan", false, IconKind::Refresh, true, 24, 14);
+  struct Tab {
+    const char* label;
+    int w;
+  };
+  auto drawTabs = [&](const std::string& idPrefix, const std::vector<Tab>& tabs, int y, int h, int selected) {
+    int x = 32;
+    for (size_t i = 0; i < tabs.size(); ++i) {
+      ui::drawButton(canvas_, fonts_, hits_, idPrefix + std::to_string(i), x, y, tabs[i].w, h, tabs[i].label,
+                     static_cast<int>(i) == selected, IconKind::Book, false, 24, 14);
+      x += tabs[i].w + 14;
+    }
+  };
+  drawTabs("lib:shelf:", {{"Books", 168}, {"Manga", 176}, {"Files", 156}, {"Hidden", 184}}, 102, 68, libraryShelf_);
+  ui::drawButton(canvas_, fonts_, hits_, "lib:rescan", Canvas::WIDTH - 246, 102, 214, 68, "Rescan", false, IconKind::Refresh, true, 24, 14);
 
-  std::vector<const BookEntry*> filtered;
-  for (const auto& b : library_.books()) {
-    if (libraryFilter_ == 1 && b.isImageBook) continue;
-    if (libraryFilter_ == 2 && !b.isImageBook) continue;
-    filtered.push_back(&b);
+  const bool filesShelf = libraryShelf_ == 2;
+  if (filesShelf) {
+    fonts_.drawText(canvas_, 36, 194, "Text, web and picture files. Hold one to move it to Books.",
+                    {FontStyle::SansRegular, 23, color::INK_MUTED, TextAlign::Left, Canvas::WIDTH - 72});
+  } else {
+    drawTabs("lib:status:", {{"All", 116}, {"Unread", 168}, {"Read", 136}}, 184, 62, libraryStatus_);
+    fonts_.drawText(canvas_, 508, 198, "Hold a book for more options",
+                    {FontStyle::SansRegular, 22, color::INK_MUTED, TextAlign::Left, Canvas::WIDTH - 540});
   }
 
+  const std::vector<const BookEntry*> listing = libraryListing();
   const int perPage = 4;
-  int totalPages = std::max(1, static_cast<int>((filtered.size() + perPage - 1) / perPage));
-  if (libraryPage_ >= totalPages) libraryPage_ = totalPages - 1;
+  const int totalPages = std::max(1, static_cast<int>((listing.size() + perPage - 1) / perPage));
+  libraryPage_ = std::clamp(libraryPage_, 0, totalPages - 1);
 
-  int y = 194;
+  if (listing.empty()) {
+    static constexpr const char* kEmpty[4] = {"No books here yet. Add some with Wi-Fi Transfer.", "No manga or comics here yet.",
+                                              "No loose files found.", "Nothing is hidden. Hold a book and choose Hide."};
+    const std::string msg = libraryShelf_ != 2 && libraryStatus_ != 0
+                                ? (libraryStatus_ == 1 ? "Nothing unread here." : "Nothing marked as read here.")
+                                : kEmpty[std::clamp(libraryShelf_, 0, 3)];
+    fonts_.drawText(canvas_, 60, 620, msg,
+                    {FontStyle::SansRegular, 27, color::INK_MUTED, TextAlign::Center, Canvas::WIDTH - 120});
+  }
+
+  const int cardH = 218;
+  int y = 262;
   for (int i = 0; i < perPage; ++i) {
     size_t idx = static_cast<size_t>(libraryPage_ * perPage + i);
-    if (idx >= filtered.size()) break;
-    const auto& b = *filtered[idx];
+    if (idx >= listing.size()) break;
+    const auto& b = *listing[idx];
 
-    canvas_.fillRoundedRect(32, y, Canvas::WIDTH - 64, 232, 20, color::WHITE);
-    canvas_.drawRoundedRect(32, y, Canvas::WIDTH - 64, 232, 20, color::BLACK, 2);
+    canvas_.fillRoundedRect(32, y, Canvas::WIDTH - 64, cardH, 20, color::WHITE);
+    canvas_.drawRoundedRect(32, y, Canvas::WIDTH - 64, cardH, 20, color::BLACK, 2);
+    hits_.add("lib:open:" + b.id, {32, y, Canvas::WIDTH - 64, cardH});
 
-    canvas_.fillRoundedRect(56, y + 26, 112, 178, 12, color::SURFACE);
-    canvas_.drawRoundedRect(56, y + 26, 112, 178, 12, color::BORDER_MED, 2);
-    canvas_.drawIcon(b.isImageBook ? IconKind::Image : IconKind::Book, 112, y + 98, 52, color::BLACK);
-    fonts_.drawText(canvas_, 62, y + 162, b.format,
+    canvas_.fillRoundedRect(56, y + 22, 112, 174, 12, color::SURFACE);
+    canvas_.drawRoundedRect(56, y + 22, 112, 174, 12, color::BORDER_MED, 2);
+    canvas_.drawIcon(b.isImageBook ? IconKind::Image : IconKind::Book, 112, y + 92, 52, color::BLACK);
+    fonts_.drawText(canvas_, 62, y + 154, b.format == "CBZ" && b.fileShelf == BookShelf::Files ? "ZIP" : b.format,
                     {FontStyle::SansBold, 20, color::INK_MUTED, TextAlign::Center, 100});
 
-    fonts_.drawText(canvas_, 194, y + 30, b.title,
+    fonts_.drawText(canvas_, 194, y + 22, b.title,
                     {FontStyle::SerifBold, 32, color::BLACK, TextAlign::Left, Canvas::WIDTH - 260});
-    fonts_.drawText(canvas_, 194, y + 80, b.author,
+    fonts_.drawText(canvas_, 194, y + 72, b.author,
                     {FontStyle::SansRegular, 25, color::INK_MUTED, TextAlign::Left, Canvas::WIDTH - 260});
 
-    int pct = static_cast<int>(b.progressPct);
-    canvas_.fillRoundedRect(194, y + 144, 440, 16, 8, color::SURFACE_ALT);
-    canvas_.fillRoundedRect(194, y + 144, std::max(16, (440 * std::clamp(pct, 0, 100)) / 100), 16, 8, color::BLACK);
-    fonts_.drawText(canvas_, 194, y + 174, "Progress: " + std::to_string(pct) + "%",
-                    {FontStyle::SansRegular, 22, color::INK_MUTED, TextAlign::Left, 300});
+    const int barW = 330;
+    const int pct = std::clamp(static_cast<int>(b.progressPct), 0, 100);
+    canvas_.fillRoundedRect(194, y + 134, barW, 16, 8, color::SURFACE_ALT);
+    canvas_.fillRoundedRect(194, y + 134, std::max(16, (barW * pct) / 100), 16, 8, color::BLACK);
+    fonts_.drawText(canvas_, 194, y + 160, b.isRead() ? "Read" : "Progress: " + std::to_string(pct) + "%",
+                    {b.isRead() ? FontStyle::SansBold : FontStyle::SansRegular, 22,
+                     b.isRead() ? color::BLACK : color::INK_MUTED, TextAlign::Left, barW});
 
-    ui::drawButton(canvas_, fonts_, hits_, "lib:open:" + b.id, Canvas::WIDTH - 252, y + 128, 192, 78,
-                   "Read", b.id == activeBookId_, IconKind::Book, false, 25, 16);
-    hits_.add("lib:open:" + b.id, {32, y, Canvas::WIDTH - 64, 232});
-    y += 250;
+    if (b.shelf() != BookShelf::Files) {
+      ui::drawButton(canvas_, fonts_, hits_, "lib:read:" + b.id, 548, y + 124, 258, 74,
+                     b.isRead() ? "Mark unread" : "Mark read", false, IconKind::Check, false, 24, 16);
+    }
+    ui::drawButton(canvas_, fonts_, hits_, "lib:open:" + b.id, Canvas::WIDTH - 252, y + 124, 192, 74,
+                   "Open", b.id == activeBookId_, IconKind::Book, false, 25, 16);
+    y += cardH + 16;
   }
 
   if (totalPages > 1) {
