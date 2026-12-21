@@ -1,10 +1,23 @@
 name: Release
 
-# Builds both devices from the selected branch (normally main) and publishes the
-# v<version>-clara-2e and v<version>-kindle-pw3 GitHub releases that devices pull over OTA.
-# The version comes from CLARA_VERSION_STR in src/net/OtaUpdater.h; bump it first
-# (python release.py --bump X) or the run fails because the tags already exist.
+# Hands-off OTA releases: every push to main that changes the app builds both devices and
+# publishes v<next>-clara-2e and v<next>-kindle-pw3, which devices then offer under
+# System Update. <next> is the newest published version with its last number bumped
+# (4.4 -> 4.4.1), or CLARA_VERSION_STR from src/net/OtaUpdater.h if that is higher.
+# Docs-only or CI-only pushes don't release. It can also be started by hand.
 on:
+  push:
+    branches: [main]
+    paths:
+      - "src/**"
+      - "assets/**"
+      - "build.py"
+      - "deploy.py"
+      - "deploy_kindle.py"
+      - "ota_push.py"
+      - "release.py"
+      - "tools/fetch_deps.py"
+      - "requirements-build.txt"
   workflow_dispatch:
     inputs:
       targets:
@@ -24,6 +37,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0  # tags and history for the release notes
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
@@ -33,11 +48,25 @@ jobs:
         run: python tools/fetch_deps.py
       - name: Host tests
         run: python build.py --test
+      - name: Release notes from commits since the last release
+        run: |
+          last=$(git tag --list 'v*-clara-2e' --sort=-creatordate | head -n1)
+          {
+            echo "Automatic release from \`${GITHUB_SHA::7}\`."
+            echo
+            if [ -n "$last" ]; then
+              echo "Changes since $last:"
+              git log --no-merges --format='- %s' "$last..HEAD" | head -n 50
+            fi
+            echo
+            echo "Install it from Advanced Settings → Hardware & AI → System Update."
+          } > "$RUNNER_TEMP/notes.md"
+          cat "$RUNNER_TEMP/notes.md"
       - name: Build and publish releases
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          TARGETS: ${{ inputs.targets }}
-        run: python release.py --build --targets "$TARGETS"
+          TARGETS: ${{ inputs.targets || 'kobo,kindle' }}
+        run: python release.py --auto-version --targets "$TARGETS" --notes "$RUNNER_TEMP/notes.md"
       - uses: actions/upload-artifact@v4
         if: always()
         with:

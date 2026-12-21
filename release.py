@@ -8,9 +8,16 @@ asset that is listed in that release's SHA256SUMS file. This script produces exa
   tag v<version>-clara-2e     assets: clara-ota.zip, clara-aios, SHA256SUMS-clara-2e.txt
   tag v<version>-kindle-pw3   assets: clara-ota-kindle.zip, clara-aios-kindle, SHA256SUMS-kindle-pw3.txt
 
-<version> always comes from CLARA_VERSION_STR in src/net/OtaUpdater.h, and every binary must
-carry the matching CLARA_AIOS_VERSION= marker. That stops a stale build from being shipped
+<version> comes from CLARA_VERSION_STR in src/net/OtaUpdater.h, or from --auto-version (which
+passes it to build.py as CLARA_VERSION). Every binary must carry the matching
+CLARA_AIOS_VERSION= marker. That stops a stale build from being shipped
 under a new tag, which would make devices offer the same update again after installing it.
+
+Normally this runs by itself: the "Release" GitHub Actions workflow calls
+`release.py --build --auto-version` on every push to main that changes the app, so each
+merge becomes a new OTA release. --auto-version takes the newest published version and
+bumps its last number (4.4 -> 4.4.1 -> 4.4.2), unless CLARA_VERSION_STR in OtaUpdater.h
+is already higher (bump that by hand only for a bigger jump such as 4.5 or 5.0).
 
 Usage:
   python release.py --bump 4.4            # set the version in OtaUpdater.h, then commit + push
@@ -95,6 +102,58 @@ def bump_version(new: str) -> None:
     print("Commit and push that change, then run: python release.py --build")
 
 
+def version_key(v: str) -> tuple[int, ...]:
+    parts = [int(x) for x in v.split(".")]
+    while len(parts) > 1 and parts[-1] == 0:
+        parts.pop()
+    return tuple(parts)
+
+
+def next_patch(v: str) -> str:
+    parts = [int(x) for x in v.split(".")]
+    if len(parts) == 2:
+        parts.append(1)
+    else:
+        parts[-1] += 1
+    return ".".join(str(x) for x in parts)
+
+
+def latest_published_version(repo: str, token: str) -> str | None:
+    """Highest version among existing releases (drafts included) on any device channel."""
+    best: str | None = None
+    page = 1
+    suffixes = tuple(f"-{spec['channel']}" for spec in TARGETS.values())
+    while True:
+        status, rels = api("GET", f"{API}/repos/{repo}/releases?per_page=100&page={page}", token)
+        if status != 200:
+            die(f"Listing releases failed (HTTP {status}): {rels}")
+        if not rels:
+            break
+        for rel in rels:
+            tag = rel.get("tag_name", "")
+            for suf in suffixes:
+                if tag.startswith("v") and tag.endswith(suf):
+                    v = tag[1:-len(suf)]
+                    if re.fullmatch(r"\d+(\.\d+){1,3}", v) and (
+                            best is None or version_key(v) > version_key(best)):
+                        best = v
+        page += 1
+    return best
+
+
+def auto_version(repo: str, token: str) -> str:
+    header = read_version()
+    latest = latest_published_version(repo, token)
+    if latest is None or version_key(header) > version_key(latest):
+        version = header
+        why = "OtaUpdater.h is ahead of the published releases"
+    else:
+        version = next_patch(latest)
+        why = f"latest published is {latest}"
+    print(f"Auto version: {version} ({why})")
+    return version
+
+
 def git(*args: str) -> str:
     return subprocess.check_output(["git", *args], cwd=ROOT, text=True).strip()
 
@@ -112,7 +171,8 @@ def stage_target(target: str, version: str, build: bool) -> Path:
     bin_path = ROOT / "build" / spec["bin"]
     if build or not bin_path.is_file():
         print(f"Building {target}...")
-        rc = subprocess.call([sys.executable, str(ROOT / "build.py"), f"--{target}"], cwd=ROOT)
+        env = dict(os.environ, CLARA_VERSION=version)
+        rc = subprocess.call([sys.executable, str(ROOT / "build.py"), f"--{target}"], cwd=ROOT, env=env)
         if rc != 0:
             die(f"{target} build failed")
 
@@ -228,6 +288,8 @@ def main() -> int:
     ap.add_argument("--notes", type=Path, help="file with release notes (Markdown)")
     ap.add_argument("--repo", default=os.environ.get("CLARA_REPO", DEFAULT_REPO))
     ap.add_argument("--allow-dirty", action="store_true", help="publish with uncommitted changes")
+    ap.add_argument("--auto-version", action="store_true",
+                    help="use the next patch after the newest published release (implies --build)")
     args = ap.parse_args()
 
     if args.bump:
@@ -239,9 +301,15 @@ def main() -> int:
         if t not in TARGETS:
             die(f"Unknown target {t!r} (use kobo, kindle)")
 
-    version = read_version()
+    token = ""
+    if args.auto_version:
+        token = get_token()
+        version = auto_version(args.repo, token)
+        args.build = True  # the binary must be stamped with the new version
+    else:
+        version = read_version()
+        print(f"Clara AIOS version {version} (from {HEADER.relative_to(ROOT)})")
     check_version_format(version)
-    print(f"Clara AIOS version {version} (from {HEADER.relative_to(ROOT)})")
 
     commit = ""
     if not args.dry_run:
@@ -258,7 +326,7 @@ def main() -> int:
         print("Dry run: nothing published.")
         return 0
 
-    token = get_token()
+    token = token or get_token()
     notes = args.notes.read_text(encoding="utf-8") if args.notes else ""
     tags = [publish_target(t, version, staged[t], args.repo, commit, token, notes) for t in targets]
     print("RELEASE_PUBLISHED " + " ".join(tags))
