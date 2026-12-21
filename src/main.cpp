@@ -99,6 +99,226 @@ void writeSyntheticFlatePdf(const std::string& path) {
   pdf << "\nendstream\nendobj\n%%EOF\n";
 }
 
+std::string longParagraphs(const std::string& word, int count) {
+  std::string out;
+  for (int i = 0; i < count; ++i) {
+    out += "<p>" + word + " " + std::to_string(i) +
+           " opens a paragraph that is long enough to wrap over a few lines on the page, so that line breaking, "
+           "justification and page breaks all have some real work to do before the next one begins.</p>\n";
+  }
+  return out;
+}
+
+// An EPUB with the things real books use, and an FB2 in the old Windows Cyrillic encoding.
+void writeReaderTestBooks(const std::string& booksDir) {
+  size_t pngLen = 0;
+  std::vector<unsigned char> pixels(40 * 30, 0x20);
+  void* png = tdefl_write_image_to_png_file_in_memory(pixels.data(), 40, 30, 1, &pngLen);
+  assert(png);
+
+  mz_zip_archive zip{};
+  const std::string path = booksDir + "/Reader Test.epub";
+  std::remove(path.c_str());
+  assert(mz_zip_writer_init_file(&zip, path.c_str(), 0));
+  auto add = [&](const char* name, const std::string& data) {
+    assert(mz_zip_writer_add_mem(&zip, name, data.data(), data.size(), MZ_DEFAULT_COMPRESSION));
+  };
+  add("mimetype", "application/epub+zip");
+  add("META-INF/container.xml",
+      "<container><rootfiles><rootfile full-path=\"OPS/book.opf\"/></rootfiles></container>");
+  add("OPS/book.opf",
+      "<package><metadata><dc:title>Caf\xC3\xA9 Stories</dc:title><dc:creator>A. Writer</dc:creator></metadata><manifest>"
+      "<item id=\"css\" href=\"s.css\" media-type=\"text/css\"/>"
+      "<item id=\"nav\" href=\"nav.xhtml\" media-type=\"application/xhtml+xml\" properties=\"nav\"/>"
+      "<item id=\"cover\" href=\"cover.xhtml\" media-type=\"application/xhtml+xml\"/>"
+      "<item id=\"c1\" href=\"text/one%20a.xhtml\" media-type=\"application/xhtml+xml\"/>"
+      "<item id=\"c2\" href=\"text/two.xhtml\" media-type=\"application/xhtml+xml\"/></manifest>"
+      "<spine><itemref idref=\"cover\"/><itemref idref=\"c1\"/><itemref idref=\"c2\"/></spine></package>");
+  add("OPS/s.css", "p { margin: 0; text-indent: 1.5em } .it, span.x { font-style: italic } .c { text-align:center; }"
+                   "@media amzn { p { font-weight: bold } } .gone { display: none }");
+  add("OPS/nav.xhtml",
+      "<html><body><nav epub:type=\"toc\"><ol><li><a href=\"text/one%20a.xhtml\">First <i>Tale</i></a><ol>"
+      "<li><a href=\"text/one%20a.xhtml#mid\">A Scene</a></li></ol></li>"
+      "<li><a href=\"text/two.xhtml\">Second</a></li></ol></nav></body></html>");
+  add("OPS/cover.xhtml", "<html><body><svg><image xlink:href=\"img/pic.png\"/></svg></body></html>");
+  add("OPS/text/one a.xhtml",
+      "<html><head><title>hidden</title></head><body><h1>First Tale</h1><p>Na&#239;ve caf&eacute; &#8220;quotes&#8221;, "
+      "<b>bold</b> and <span class=\"it\">slanted</span>text.</p><p class=\"gone\">invisible</p>" +
+          longParagraphs("Alpha", 30) + "<h2 id=\"mid\">A Scene</h2><p><img src=\"../img/pic.png\"/></p>" +
+          longParagraphs("Beta", 20) + "<ul><li>first item</li><li><p>second item</p></li></ul></body></html>");
+  add("OPS/text/two.xhtml", "<html><body><h1>Second</h1>" + longParagraphs("Gamma", 25) + "</body></html>");
+  add("OPS/img/pic.png", std::string(static_cast<const char*>(png), pngLen));
+  mz_free(png);
+  assert(mz_zip_writer_finalize_archive(&zip) && mz_zip_writer_end(&zip));
+
+  std::ofstream fb(booksDir + "/Cyrillic.fb2", std::ios::binary);
+  fb << "<?xml version=\"1.0\" encoding=\"windows-1251\"?><FictionBook><description><title-info><book-title>"
+        "\xCA\xED\xE8\xE3\xE0</book-title></title-info></description><body>"
+        "<section><title><p>Part One</p></title><section><title><p>\xC3\xEB\xE0\xE2\xE0 1</p></title>"
+        "<p><emphasis>\xCF\xF0\xE8\xE2\xE5\xF2</emphasis>, \xEC\xE8\xF0.</p></section>"
+        "<section><title><p>Two</p></title><p>More text.</p></section></section></body></FictionBook>";
+}
+
+void testReader(clara::App& app, clara::Platform& platform, const std::string& dataDir, const std::string& booksDir,
+                const std::function<bool(const std::string&)>& tap) {
+  using namespace clara;
+  auto shot = [&](const char* name) {
+    app.showToast("");
+    app.render();
+    hostSaveSnapshot(platform, name, app.canvas().data());
+  };
+  BookEntry* fb2 = nullptr;
+  BookEntry* book = nullptr;
+  for (auto& b : app.library().books()) {
+    if (b.path.find("Cyrillic.fb2") != std::string::npos) fb2 = &b;
+    if (b.path.find("Reader Test.epub") != std::string::npos) book = &b;
+  }
+  assert(fb2 && book && app.library().ensureLoaded(*fb2) && app.library().ensureLoaded(*book));
+
+  // Encoding, nested sections and titles
+  assert(fb2->title == "Книга" && fb2->chapters.size() == 2 && fb2->toc.size() == 3);
+  assert(fb2->toc[1].title == "Глава 1" && fb2->toc[1].depth == 1 && fb2->toc[1].offset > 0);
+  assert(fb2->chapters[0].text.find("Привет, мир.") != std::string::npos);
+
+  // Formatting, entities, stylesheet, pictures and contents
+  assert(book->title == "Café Stories" && book->chapters.size() == 3);
+  const BookChapter& one = book->chapters[1];
+  assert(one.text.find("Naïve café “quotes”, bold and slantedtext.") != std::string::npos);
+  assert(one.text.find("hidden") == std::string::npos && one.text.find("invisible") == std::string::npos);
+  assert(one.text.find("•\u00A0second item") != std::string::npos);
+  assert(one.blocks[0].kind == BlockKind::Heading && !one.blocks[1].firstLineIndent && one.blocks[2].firstLineIndent);
+  auto styled = [&](const std::string& word) {
+    const size_t at = one.text.find(word);
+    for (const auto& sp : one.spans) {
+      if (sp.start == at && sp.end == at + word.size()) return static_cast<int>(sp.style);
+    }
+    return 0;
+  };
+  assert(styled("bold") == kSpanBold && styled("slanted") == kSpanItalic);
+  assert(book->toc.size() == 3 && book->toc[0].title == "First Tale" && book->toc[1].depth == 1);
+  assert(one.text.compare(book->toc[1].offset, 7, "A Scene") == 0);
+  int w = 0, h = 0;
+  assert(app.library().imageSize(*book, "OPS/img/pic.png", w, h) && w == 40 && h == 30);
+
+  // Layout: no text lost or repeated, everything inside the page, both edges straight when justified
+  for (int px : {22, 38, 76}) {
+    PageStyle st;
+    st.fontPx = px;
+    const auto pages = layoutPages(one.text, one.blocks, one.spans, app.fonts(), st,
+                                   [&](const std::string& s, int& iw, int& ih) { return app.library().imageSize(*book, s, iw, ih); });
+    std::string seen, want;
+    for (size_t i = 0; i < pages.size(); ++i) {
+      assert(i == 0 || pages[i].start == pages[i - 1].end);
+      assert(pages[i].end > pages[i].start && pageForOffset(pages, pages[i].start) == static_cast<int>(i));
+      for (const auto& line : pages[i].lines) {
+        assert(line.y >= 0 && line.y + line.h <= st.height);
+        assert(line.start >= pages[i].start && line.end <= pages[i].end);
+        for (const auto& word : line.words) {
+          assert(word.x >= 0 && word.x + word.w <= st.width);
+          seen += one.text.substr(word.start, word.end - word.start);
+        }
+      }
+      for (const auto& img : pages[i].images) assert(img.rect.y + img.rect.h <= st.height);
+    }
+    for (size_t i = 0; i < one.text.size(); ++i) {
+      if (one.text.compare(i, 3, kImageChar) == 0) i += 2;
+      else if (one.text[i] != ' ' && one.text[i] != '\n') want += one.text[i];
+    }
+    assert(seen == want);
+  }
+
+  // Reading: turn pages across chapters and back to the same place
+  app.openBook(book->id, 0);
+  shot("30_reader_cover");
+  assert(tap("reader:next_page") && book->currentChapter == 1 && book->currentOffset == 0);
+  shot("31_reader_page");
+  assert(tap("reader:next_page") && book->currentChapter == 1 && book->currentOffset > 0);
+  assert(tap("reader:prev_page") && book->currentOffset == 0);
+  assert(tap("reader:prev_page") && book->currentChapter == 0);
+  assert(tap("reader:next_page") && tap("reader:next_page") && tap("reader:next_page"));
+  const uint32_t place = book->currentOffset;
+
+  // Text settings never move the place in the book
+  assert(tap("reader:menu"));
+  shot("32_reader_menu");
+  assert(tap("reader:text"));
+  for (int i = 0; i < 3; ++i) assert(tap("reader:size_inc"));
+  assert(tap("reader:spacing_inc") && tap("reader:margin_inc") && tap("reader:font_next") && tap("reader:align_left"));
+  assert(app.store().config().readerFontSize == 58 && !app.store().config().readerJustify);
+  assert(book->currentOffset == place);
+  assert(tap("reader:font_prev") && tap("reader:align_justify") && tap("reader:spacing_dec") && tap("reader:margin_dec"));
+  for (int i = 0; i < 3; ++i) assert(tap("reader:size_dec"));
+  shot("33_reader_text_settings");
+  assert(tap("reader:page_dark"));
+  assert(tap("reader:close_panel"));
+  shot("34_reader_dark_page");
+  assert(app.canvas().getPixel(3, 700) == 0);
+  assert(tap("reader:menu") && tap("reader:text") && tap("reader:page_light") && tap("reader:close_panel"));
+  assert(app.store().config().readerFontSize == 38 && app.store().config().readerFontFamily == "Noto Serif");
+  assert(book->currentOffset == place);
+
+  // Bookmark this page, jump through the contents, and return
+  assert(tap("reader:bookmark") && book->bookmarks.size() == 1 && book->bookmarks[0].offset == place);
+  shot("35_reader_bookmarked");
+  assert(tap("reader:menu") && tap("reader:contents"));
+  shot("36_reader_contents");
+  assert(tap("reader:goto:1") && book->currentOffset == book->toc[1].offset);
+  shot("37_reader_scene_with_picture");
+  assert(tap("reader:menu") && tap("reader:next_chapter") && book->currentChapter == 2);
+  assert(tap("reader:return") && book->currentOffset == book->toc[1].offset);
+  assert(tap("reader:contents") && tap("reader:tab_bookmarks"));
+  shot("38_reader_bookmarks");
+  assert(tap("reader:goto:0") && book->currentOffset == place);
+
+  // Dragging the slider previews; letting go jumps
+  assert(tap("reader:menu"));
+  app.render();
+  InputEvent drag;
+  drag.type = InputEvent::DragMove;
+  for (int y = 1016; y < Canvas::HEIGHT && drag.startY == 0; ++y) {
+    if (app.hits().hitTest(536, y) == "reader:scrub") drag.startY = y + 20;
+  }
+  drag.startX = 300;
+  drag.x = 850;
+  drag.y = drag.startY;
+  app.handleEvent(drag);
+  assert(book->currentOffset == place);
+  drag.type = InputEvent::SwipeRight;  // a quick drag ends as a swipe
+  app.handleEvent(drag);
+  assert(book->currentChapter == 2 && book->progressPct > 90.0f);
+  assert(tap("reader:close_panel"));
+  while (book->progressPct < 100.0f) assert(tap("reader:next_page"));
+
+  // Place, bookmarks and last book survive a restart; so do entries of books that are missing now
+  {
+    BookLibrary again;
+    again.init(dataDir, booksDir);
+    BookEntry* b = again.findById(book->id);
+    assert(again.lastBookId() == book->id && b->bookmarks.size() == 1 && b->bookmarks[0].offset == place);
+    assert(again.ensureLoaded(*b) && b->currentChapter == 2 && b->currentOffset == book->currentOffset);
+    BookLibrary empty;
+    empty.init(dataDir, "");
+    empty.saveProgress();
+    again.rescan();
+    assert(again.findById(book->id)->currentChapter == 2);
+  }
+  // A page number saved by an older version lands in the same file
+  {
+    const std::string oldDir = dataDir + "/old_state";
+    std::filesystem::create_directories(oldDir);
+    std::ofstream(oldDir + "/library_state.json")
+        << "{\"books\":{\"" << book->id << "\":{\"chapter\":1,\"page\":1,\"progress\":50}}}";
+    BookLibrary old;
+    old.init(oldDir, booksDir);
+    BookEntry* b = old.findById(book->id);
+    assert(old.ensureLoaded(*b) && b->currentChapter == 2 && b->currentOffset == 900);
+  }
+  assert(tap("reader:bookmark") && tap("reader:bookmark") && book->bookmarks.size() == 1);
+  app.openBook("master-emissary", 1);
+  std::printf("READER_TESTS_PASSED\n");
+}
+
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -134,6 +354,7 @@ int main(int argc, char** argv) {
     ht << "<html><head><title>HTML Book Clip</title></head><body><p>Saved HTML reading test.</p></body></html>";
   }
   writeSyntheticFlatePdf(booksDir + "/Compressed Paper.pdf");
+  writeReaderTestBooks(booksDir);
 
   {
     // Wi-Fi signal parsing for the status bar
@@ -179,6 +400,27 @@ int main(int argc, char** argv) {
     assert(hasFam("Noto Sans") && hasFam("Ubuntu") && hasFam("DejaVu Sans") && hasFam("Noto Serif"));
   }
 
+  // Taps the middle of the first area registered under a hit id, wherever it is on screen.
+  auto tapId = [&](const std::string& id) {
+    app.render();
+    for (int y = 2; y < clara::Canvas::HEIGHT; y += 4) {
+      for (int x = 2; x < clara::Canvas::WIDTH; x += 4) {
+        if (app.hits().hitTest(x, y) != id) continue;
+        app.handleEvent({clara::InputEvent::Tap, x, y});
+        return true;
+      }
+    }
+    return false;
+  };
+  auto openQuickSettings = [&]() {
+    clara::InputEvent ev;
+    ev.type = clara::InputEvent::SwipeDown;
+    ev.startX = 500;
+    ev.startY = 20;
+    app.handleEvent(ev);
+    app.render();
+  };
+
   // 1. Verify all book formats (EPUB/KEPUB, CBZ, FB2, RTF, HTML, PDF)
   bool checkedKepub = false, checkedFb2 = false, checkedRtf = false, checkedHtml = false, checkedPdf = false, checkedCbz = false;
   std::string cbzId, kepubId;
@@ -222,30 +464,36 @@ int main(int argc, char** argv) {
   app.render();
   clara::hostSaveSnapshot(*platform, "03_reader_focus_clean", app.canvas().data());
   assert(app.hits().hitTest(980, 480) != "reader:pill");
-  assert(!app.hits().hitTest(200, 1350).empty());  // reader:ask present
-  assert(!app.hits().hitTest(900, 1355).empty());  // reader:synthesize present
+  // The page is clean; the AI buttons live in the menu
+  assert(app.hits().hitTest(536, 700) == "reader:menu");
+  assert(app.hits().hitTest(100, 700) == "reader:prev_page" && app.hits().hitTest(1000, 1300) == "reader:next_page");
 
-  // Toggle inline AI Context ON via Reader header button (498..624, y=14..70)
-  app.handleEvent({clara::InputEvent::Tap, 560, 42});
-  app.render();
+  // Toggle inline AI Context ON and OFF via Quick Settings
+  openQuickSettings();
+  assert(tapId("qs:toggle_ai_ctx"));
   assert(app.store().config().autoContextualizer == true);
-  clara::hostSaveSnapshot(*platform, "03b_reader_focus_ai_on", app.canvas().data());
-
-  // Toggle inline AI Context back OFF
-  app.handleEvent({clara::InputEvent::Tap, 560, 42});
+  assert(tapId("qs:close"));
+  app.showToast("");
   app.render();
+  clara::hostSaveSnapshot(*platform, "03b_reader_focus_ai_on", app.canvas().data());
+  openQuickSettings();
+  assert(tapId("qs:toggle_ai_ctx") && tapId("qs:close"));
   assert(app.store().config().autoContextualizer == false);
 
-  // Tap Synthesize button (bottom right) -> triggers async synthesis
-  app.handleEvent({clara::InputEvent::Tap, 900, 1355});
+  // Synthesize from the menu -> triggers async synthesis
+  assert(tapId("reader:menu") && tapId("reader:synthesize"));
   app.waitForAsyncIdle();
+  app.showToast("");
   app.render();
   clara::hostSaveSnapshot(*platform, "04_reader_split_synthesis", app.canvas().data());
 
   // Tap Deepen Synthesis (async)
-  app.handleEvent({clara::InputEvent::Tap, 220, 1350});
+  assert(tapId("reader:deepen"));
   app.waitForAsyncIdle();
+  assert(tapId("reader:split_close"));
   app.render();
+
+  testReader(app, *platform, dataDir, booksDir, tapId);
 
   // 4. Knowledge Graph & Backlink pagination
   app.navigateTo(clara::ScreenId::KnowledgeGraph);
@@ -282,8 +530,7 @@ int main(int argc, char** argv) {
   app.render();
 
   // 8. Quick Settings + Reader/UI Font scaling + Font Family + AI Context toggle
-  app.handleEvent({clara::InputEvent::Tap, 900, 40});
-  app.render();
+  openQuickSettings();
   clara::hostSaveSnapshot(*platform, "09_quick_settings", app.canvas().data());
   app.handleEvent({clara::InputEvent::Tap, 940, 588});  // A+ -> 44px
   assert(app.store().config().readerFontSize == 44);
@@ -782,8 +1029,7 @@ int main(int argc, char** argv) {
     app.navigateTo(clara::ScreenId::Reader);
     app.render();
     assert(app.store().config().sleepTimeoutMin == 10);
-    app.handleEvent({clara::InputEvent::Tap, 900, 40});  // Open Quick Settings
-    app.render();
+    openQuickSettings();
     assert(app.hits().hitTest(536, 980) == "qs:sleep_timer");
     clara::hostSaveSnapshot(*platform, "17b_quick_settings_sleep_timer", app.canvas().data());
     app.handleEvent({clara::InputEvent::Tap, 536, 980});

@@ -44,12 +44,14 @@ bool App::init() {
   if (!store_.notes().empty()) {
     activeNoteId_ = store_.notes().front().id;
   }
-  if (!library_.findById(activeBookId_) && !library_.books().empty()) {
+  if (library_.findById(library_.lastBookId())) {
+    activeBookId_ = library_.lastBookId();
+  } else if (!library_.findById(activeBookId_) && !library_.books().empty()) {
     activeBookId_ = library_.books().front().id;
   }
   if (auto* b = library_.findById(activeBookId_)) {
-    library_.ensureLoaded(*b);
     if (store_.config().autoContextualizer) {
+      library_.ensureLoaded(*b);
       activeSynthesis_ = ai_.synthesizePassage(b, b->currentChapter, currentReadingPassage(), false, false);
       hasSynthesis_ = true;
     } else {
@@ -145,6 +147,7 @@ void App::navigateTo(ScreenId scr) {
     confirmClearDemo_ = false;
   }
   overlay_ = OverlayId::None;
+  readerPanel_ = ReaderPanel::None;
   triggerRedraw(RefreshHint::FullFlash);
 }
 
@@ -153,6 +156,7 @@ void App::openBook(const std::string& bookId, int chapterIdx) {
   if (!b) return;
   library_.ensureLoaded(*b);
   activeBookId_ = b->id;
+  library_.setLastBookId(b->id);
   if (b->isImageBook) {
     mangaZoom_ = 1.0f;
     mangaPanX_ = 0;
@@ -171,10 +175,15 @@ void App::openBook(const std::string& bookId, int chapterIdx) {
   } else {
     if (chapterIdx >= 0 && chapterIdx < static_cast<int>(b->chapters.size())) {
       b->currentChapter = chapterIdx;
-      b->currentPage = 0;
+      b->currentOffset = 0;
     }
-    cachedBookId_.clear();
+    splitMode_ = 0;
+    readerReturnChapter_ = -1;
     ensureReaderPagination();
+    if (!readerHintShown_) {
+      readerHintShown_ = true;
+      showToast("Tap the middle of the page for the menu");
+    }
     if (store_.config().autoContextualizer) {
       activeSynthesis_ = ai_.synthesizePassage(b, b->currentChapter, currentReadingPassage(), false, false);
       hasSynthesis_ = true;
@@ -183,6 +192,7 @@ void App::openBook(const std::string& bookId, int chapterIdx) {
     }
     deepenedSynthesis_ = false;
   }
+  library_.saveProgress();
   navigateTo(ScreenId::Reader);
 }
 
@@ -208,20 +218,8 @@ void App::openKeyboard(const std::string& title, const std::string& initial,
 }
 
 void App::stepReaderFontSize(int delta) {
-  static constexpr int kSizes[5] = {30, 34, 38, 44, 50};
-  int cur = store_.config().readerFontSize;
-  int idx = 2;
-  int bestDiff = 999;
-  for (int i = 0; i < 5; ++i) {
-    if (std::abs(cur - kSizes[i]) < bestDiff) {
-      bestDiff = std::abs(cur - kSizes[i]);
-      idx = i;
-    }
-  }
-  int nextIdx = std::clamp(idx + delta, 0, 4);
-  store_.config().readerFontSize = kSizes[nextIdx];
+  store_.config().readerFontSize = stepSetting(kReaderFontSizes, store_.config().readerFontSize, delta);
   store_.saveConfig();
-  cachedBookId_.clear();
   triggerRedraw(RefreshHint::GrayPartial);
 }
 
@@ -256,15 +254,20 @@ void App::cycleUiFontFamily() {
   triggerRedraw(RefreshHint::FullFlash);
 }
 
-void App::cycleReaderFontFamily() {
+void App::stepReaderFontFamily(int delta) {
   const auto& fams = fonts_.availableFamilies();
   if (fams.empty()) return;
   auto it = std::find(fams.begin(), fams.end(), store_.config().readerFontFamily);
-  size_t next = (it == fams.end()) ? 0 : (static_cast<size_t>(it - fams.begin()) + 1) % fams.size();
+  const int count = static_cast<int>(fams.size());
+  const size_t next =
+      it == fams.end() ? 0 : static_cast<size_t>((static_cast<int>(it - fams.begin()) + delta + count) % count);
   store_.config().readerFontFamily = fams[next];
   fonts_.setFamilies(store_.config().uiFontFamily, store_.config().readerFontFamily);
-  cachedBookId_.clear();
   store_.saveConfig();
+}
+
+void App::cycleReaderFontFamily() {
+  stepReaderFontFamily(1);
   showToast("Book Font: " + store_.config().readerFontFamily);
   triggerRedraw(RefreshHint::FullFlash);
 }
@@ -272,7 +275,6 @@ void App::cycleReaderFontFamily() {
 void App::toggleBookAiContext() {
   store_.config().autoContextualizer = !store_.config().autoContextualizer;
   store_.saveConfig();
-  cachedBookId_.clear();
   if (store_.config().autoContextualizer) {
     if (auto* b = library_.findById(activeBookId_)) {
       if (!b->isImageBook && !hasSynthesis_) {
@@ -285,38 +287,6 @@ void App::toggleBookAiContext() {
     showToast("Book AI Context: OFF (tap AI anytime)");
   }
   triggerRedraw(RefreshHint::GrayPartial);
-}
-
-std::string App::currentReadingPassage() const {
-  if (screen_ == ScreenId::Browser) {
-    return browser_.currentPage().prose.substr(0, std::min<size_t>(browser_.currentPage().prose.size(), 900));
-  }
-  const BookEntry* b = nullptr;
-  for (const auto& entry : library_.books()) {
-    if (entry.id == activeBookId_) {
-      b = &entry;
-      break;
-    }
-  }
-  if (!b) return {};
-  if (b->isImageBook) {
-    return "Manga/Comic: " + b->title + " (Page " + std::to_string(b->currentPage + 1) + " of " +
-           std::to_string(b->imageEntries.size()) + ")";
-  }
-  if (b->chapters.empty()) return {};
-  int ch = std::clamp(b->currentChapter, 0, static_cast<int>(b->chapters.size()) - 1);
-  if (!cachedPages_.empty()) {
-    int pg = std::clamp(b->currentPage, 0, static_cast<int>(cachedPages_.size()) - 1);
-    std::string out;
-    for (const auto& line : cachedPages_[pg].lines) {
-      if (!line.empty()) {
-        if (!out.empty()) out += " ";
-        out += line;
-      }
-    }
-    if (!out.empty()) return out;
-  }
-  return b->chapters[ch].text.substr(0, std::min<size_t>(b->chapters[ch].text.size(), 900));
 }
 
 bool App::ensureMangaPageLoaded(const BookEntry& b) {
@@ -334,36 +304,6 @@ bool App::ensureMangaPageLoaded(const BookEntry& b) {
   cachedMangaBookId_ = b.id;
   cachedMangaPage_ = pg;
   return true;
-}
-
-void App::ensureReaderPagination() {
-  BookEntry* b = library_.findById(activeBookId_);
-  if (!b || b->isImageBook) return;
-  library_.ensureLoaded(*b);
-  int ch = std::clamp(b->currentChapter, 0, static_cast<int>(b->chapters.size()) - 1);
-  int fontPx = (splitMode_ == 0) ? store_.config().readerFontSize : std::max(28, store_.config().readerFontSize - 6);
-  if (cachedBookId_ == b->id && cachedChapter_ == ch && cachedSplitMode_ == splitMode_ &&
-      cachedFontSize_ == fontPx && cachedAutoCtx_ == store_.config().autoContextualizer &&
-      cachedReaderFont_ == store_.config().readerFontFamily && !cachedPages_.empty()) {
-    return;
-  }
-  int boxW = Canvas::WIDTH - 104;
-  int boxH = (splitMode_ == 0) ? (store_.config().autoContextualizer ? 860 : 960) : 480;
-  if (splitMode_ == 0 && store_.config().autoContextualizer && ch == 1 && b->currentPage == 0 &&
-      b->id == "master-emissary") {
-    boxH = 740;
-  }
-  cachedPages_ = library_.paginateChapter(b->chapters[ch], fonts_, boxW, boxH, fontPx);
-  cachedBookId_ = b->id;
-  cachedChapter_ = ch;
-  cachedSplitMode_ = splitMode_;
-  cachedFontSize_ = fontPx;
-  cachedAutoCtx_ = store_.config().autoContextualizer;
-  cachedReaderFont_ = store_.config().readerFontFamily;
-  if (b->currentPage >= static_cast<int>(cachedPages_.size())) {
-    b->currentPage = static_cast<int>(cachedPages_.size()) - 1;
-  }
-  if (b->currentPage < 0) b->currentPage = 0;
 }
 
 void App::refreshDirListing() {
@@ -710,6 +650,8 @@ void App::handleEvent(const InputEvent& ev) {
     }
   }
 
+  if (screen_ == ScreenId::Reader && overlay_ == OverlayId::None && handleReaderGesture(ev)) return;
+
   // Slider drag support
   if ((ev.type == InputEvent::DragMove || ev.type == InputEvent::DragEnd) &&
       (screen_ == ScreenId::DaemonConsole || overlay_ == OverlayId::QuickSettings ||
@@ -728,8 +670,6 @@ void App::handleEvent(const InputEvent& ev) {
     if (b && b->isImageBook) {
       bool next = mangaRtl_ ? (ev.type == InputEvent::SwipeRight) : (ev.type == InputEvent::SwipeLeft);
       handleHit(next ? "manga:next" : "manga:prev", ev.x, ev.y);
-    } else {
-      handleHit(ev.type == InputEvent::SwipeLeft ? "reader:next_page" : "reader:prev_page", ev.x, ev.y);
     }
     return;
   }
@@ -763,17 +703,13 @@ void App::handleEvent(const InputEvent& ev) {
       return;
     }
 
-    if (!id.empty()) {
-      handleHit(id, ev.x, ev.y);
-    } else if (screen_ == ScreenId::Reader && ev.y > 90 && ev.y < 1290) {
-      if (ev.x < Canvas::WIDTH / 4) handleHit("reader:prev_page", ev.x, ev.y);
-      else if (ev.x > (Canvas::WIDTH * 3) / 4) handleHit("reader:next_page", ev.x, ev.y);
-    }
+    if (!id.empty()) handleHit(id, ev.x, ev.y);
   }
 }
 
 bool App::handleHit(const std::string& id, int x, int y) {
   if (id == "__back") {
+    readerPanel_ = ReaderPanel::None;
     if (!navStack_.empty()) {
       screen_ = navStack_.back();
       navStack_.pop_back();
@@ -1008,150 +944,7 @@ bool App::handleHit(const std::string& id, int x, int y) {
     return true;
   }
 
-  // Reader actions
-  if (id == "reader:font_dec") { stepReaderFontSize(-1); return true; }
-  if (id == "reader:font_inc") { stepReaderFontSize(1); return true; }
-  if (id == "reader:toggle_ctx") { toggleBookAiContext(); return true; }
-  if (id == "reader:prev_page") {
-    if (auto* b = library_.findById(activeBookId_)) {
-      ensureReaderPagination();
-      if (b->currentPage > 0) {
-        --b->currentPage;
-      } else if (b->currentChapter > 0) {
-        --b->currentChapter;
-        cachedBookId_.clear();
-        ensureReaderPagination();
-        b->currentPage = std::max(0, static_cast<int>(cachedPages_.size()) - 1);
-      }
-      b->progressPct = 100.0f * static_cast<float>(b->currentChapter + 1) /
-                       static_cast<float>(std::max<size_t>(1, b->chapters.size()));
-      library_.saveProgress();
-      if (store_.config().autoContextualizer) {
-        activeSynthesis_ = ai_.synthesizePassage(b, b->currentChapter, currentReadingPassage(), false, false);
-        hasSynthesis_ = true;
-      } else {
-        hasSynthesis_ = false;
-      }
-      deepenedSynthesis_ = false;
-      triggerRedraw(RefreshHint::GrayPartial);
-    }
-    return true;
-  }
-  if (id == "reader:next_page") {
-    if (auto* b = library_.findById(activeBookId_)) {
-      ensureReaderPagination();
-      if (b->currentPage + 1 < static_cast<int>(cachedPages_.size())) {
-        ++b->currentPage;
-      } else if (b->currentChapter + 1 < static_cast<int>(b->chapters.size())) {
-        ++b->currentChapter;
-        b->currentPage = 0;
-        cachedBookId_.clear();
-        ensureReaderPagination();
-      }
-      b->progressPct = 100.0f * static_cast<float>(b->currentChapter + 1) /
-                       static_cast<float>(std::max<size_t>(1, b->chapters.size()));
-      library_.saveProgress();
-      if (store_.config().autoContextualizer) {
-        activeSynthesis_ = ai_.synthesizePassage(b, b->currentChapter, currentReadingPassage(), false, false);
-        hasSynthesis_ = true;
-      } else {
-        hasSynthesis_ = false;
-      }
-      deepenedSynthesis_ = false;
-      triggerRedraw(RefreshHint::GrayPartial);
-    }
-    return true;
-  }
-  if (id == "reader:pill" || id == "reader:synthesize") {
-    splitMode_ = 1;
-    cachedBookId_.clear();
-    ensureReaderPagination();
-    BookEntry* b = library_.findById(activeBookId_);
-    std::string passage = currentReadingPassage();
-    int chIdx = b ? b->currentChapter : 0;
-    auto res = std::make_shared<SynthesisResult>();
-    std::string label = (store_.config().aiMode == "gemini")
-                            ? "✦ Synthesizing with Gemini..."
-                            : "✦ Synthesizing with Local RAG...";
-    runAsync(label, [this, b, chIdx, passage, res]() {
-      *res = ai_.synthesizePassage(b, chIdx, passage, false, true);
-    }, [this, res]() {
-      activeSynthesis_ = *res;
-      hasSynthesis_ = true;
-      deepenedSynthesis_ = !activeSynthesis_.detailText.empty();
-    });
-    return true;
-  }
-  if (id == "reader:divider") {
-    splitMode_ = (splitMode_ + 1) % 3;
-    cachedBookId_.clear();
-    ensureReaderPagination();
-    triggerRedraw(RefreshHint::GrayPartial);
-    return true;
-  }
-  if (id == "reader:deepen") {
-    BookEntry* b = library_.findById(activeBookId_);
-    std::string passage = currentReadingPassage();
-    int chIdx = b ? b->currentChapter : 0;
-    auto res = std::make_shared<SynthesisResult>();
-    runAsync("✦ Deepening synthesis...", [this, b, chIdx, passage, res]() {
-      *res = ai_.synthesizePassage(b, chIdx, passage, true, true);
-    }, [this, res]() {
-      activeSynthesis_ = *res;
-      hasSynthesis_ = true;
-      deepenedSynthesis_ = true;
-    });
-    return true;
-  }
-  if (id == "reader:cite") {
-    if (auto* b = library_.findById(activeBookId_)) {
-      store_.addOrConnectNode(
-          activeSynthesis_.coreConcept.substr(0, std::min<size_t>(26, activeSynthesis_.coreConcept.size())),
-          "Gestalt Perception",
-          {b->title + " — " + activeSynthesis_.citationLabel, "book", b->id, b->currentChapter});
-      showToast("Added citation to Knowledge Graph");
-    }
-    return true;
-  }
-  if (id == "reader:save_notes") {
-    std::string noteBody = "## Synthesis (" + activeSynthesis_.citationLabel + ")\n\n" +
-                           "**Core Concept:** " + activeSynthesis_.coreConcept + "\n\n" +
-                           (activeSynthesis_.detailText.empty() ? currentReadingPassage().substr(0, 260) : activeSynthesis_.detailText);
-    store_.createOrUpdateNote("", "Reading Synthesis", noteBody, true);
-    showToast("Saved synthesis to Notebook");
-    return true;
-  }
-  if (id == "reader:open_note") {
-    openNote(activeSynthesis_.relatedNoteId);
-    return true;
-  }
-  if (id == "reader:ask") {
-    openKeyboard("Ask Clara AI about this page", "", [this](const std::string& q) {
-      if (q.empty()) return;
-      store_.chatMessages().push_back({true, q, ""});
-      std::string passage = currentReadingPassage();
-      auto reply = std::make_shared<std::string>();
-      auto cit = std::make_shared<std::string>();
-      runAsync("✦ Asking Clara AI...", [this, q, passage, reply, cit]() {
-        bool cloud = false;
-        *reply = ai_.chatQuery(q, passage, *cit, cloud);
-      }, [this, reply, cit]() {
-        store_.chatMessages().push_back({false, *reply, *cit});
-        copilotScroll_ = std::max(0, static_cast<int>(store_.chatMessages().size()) - 3);
-        navigateTo(ScreenId::Copilot);
-      });
-    });
-    return true;
-  }
-  if (id == "reader:annotate") {
-    openKeyboard("Annotate current passage", "", [this](const std::string& txt) {
-      if (txt.empty()) return;
-      store_.createOrUpdateNote("", "Reading Reflections",
-                                "**Annotation:** " + txt + "\n\n> " + currentReadingPassage().substr(0, 180), true);
-      showToast("Annotation saved to Notebook");
-    });
-    return true;
-  }
+  if (id.rfind("reader:", 0) == 0) return handleReaderHit(id, x);
 
   // Knowledge Graph
   if (id == "graph:zoom_in") {
