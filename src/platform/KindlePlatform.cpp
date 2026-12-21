@@ -212,6 +212,29 @@ bool runCommandCapture(const std::vector<const char*>& args, std::string& output
   return WIFEXITED(status) && WEXITSTATUS(status) == 0;
 }
 
+bool testBit(const unsigned long* bits, int bit) {
+  constexpr int kBitsPerLong = static_cast<int>(sizeof(unsigned long) * 8);
+  return (bits[bit / kBitsPerLong] >> (bit % kBitsPerLong)) & 1UL;
+}
+
+// True when an evdev node reports a power key, sleep key or lid switch.
+bool deviceHasSleepKeys(int fd) {
+  constexpr size_t kLongs = (KEY_MAX / (sizeof(unsigned long) * 8)) + 1;
+  unsigned long keyBits[kLongs] = {};
+  if (::ioctl(fd, EVIOCGBIT(EV_KEY, sizeof(keyBits)), keyBits) >= 0) {
+    if (testBit(keyBits, KEY_POWER)) return true;
+#ifdef KEY_SLEEP
+    if (testBit(keyBits, KEY_SLEEP)) return true;
+#endif
+  }
+  constexpr size_t kSwLongs = (SW_MAX / (sizeof(unsigned long) * 8)) + 1;
+  unsigned long swBits[kSwLongs] = {};
+  if (::ioctl(fd, EVIOCGBIT(EV_SW, sizeof(swBits)), swBits) >= 0) {
+    if (testBit(swBits, SW_LID)) return true;
+  }
+  return false;
+}
+
 bool lipcSetInt(const char* target, const char* prop, int value) {
   std::string valStr = std::to_string(value);
   return runCommandQuiet({"lipc-set-prop", "-i", target, prop, valStr.c_str()}, 2500);
@@ -330,6 +353,7 @@ class KindlePlatform final : public Platform {
   uint64_t touchDownAt_ = 0;
 
   bool powerDown_ = false;
+  bool keysLogged_ = false;
   bool coverClosed_ = false;
   bool powerExitSent_ = false;
   uint64_t powerDownAt_ = 0;
@@ -663,7 +687,10 @@ void KindlePlatform::openInputs(bool includeTouch) {
     for (size_t i = 0; i < devCount; ++i) {
       if (devs[i].matched && devs[i].fd >= 0) {
         const bool isTouch = (devs[i].type & INPUT_TOUCHSCREEN) != 0;
-        const bool isKeys = (devs[i].type & (INPUT_POWER_BUTTON | INPUT_SLEEP_COVER)) != 0;
+        // A grabbed touch node that also carries the power key would hide it from powerd,
+        // so read its keys ourselves too.
+        const bool isKeys = (devs[i].type & (INPUT_POWER_BUTTON | INPUT_SLEEP_COVER)) != 0 ||
+                            deviceHasSleepKeys(devs[i].fd);
         bool grabbed = false;
         if (isTouch) {
           grabbed = (::ioctl(devs[i].fd, EVIOCGRAB, 1) == 0);
@@ -676,6 +703,36 @@ void KindlePlatform::openInputs(bool includeTouch) {
       }
     }
     std::free(devs);
+  }
+  // FBInk's scan can miss the PW3 power button. Probe every event node for KEY_POWER / lid.
+  const bool haveKeys = std::any_of(inputFds_.begin(), inputFds_.end(), [](const InputFd& e) { return e.isKeys; });
+  if (!haveKeys) {
+    for (int i = 0; i < 16; ++i) {
+      const std::string path = "/dev/input/event" + std::to_string(i);
+      int fd = ::open(path.c_str(), O_RDONLY | O_NONBLOCK | O_CLOEXEC);
+      if (fd < 0) continue;
+      bool already = false;
+      struct stat stNew {};
+      if (::fstat(fd, &stNew) == 0) {
+        for (const auto& e : inputFds_) {
+          struct stat stOld {};
+          if (e.fd >= 0 && ::fstat(e.fd, &stOld) == 0 && stOld.st_rdev == stNew.st_rdev) already = true;
+        }
+      }
+      char name[128] = {};
+      ::ioctl(fd, EVIOCGNAME(sizeof(name) - 1), name);
+      const bool keys = !already && deviceHasSleepKeys(fd);
+      if (!keysLogged_) {
+        std::fprintf(stderr, "[CLARA] Input %s \"%s\" power/lid=%d%s\n", path.c_str(), name, keys ? 1 : 0,
+                     already ? " (touch)" : "");
+      }
+      if (keys) {
+        inputFds_.push_back({fd, false, true, false});
+      } else {
+        ::close(fd);
+      }
+    }
+    keysLogged_ = true;
   }
   if (inputFds_.empty()) {
     int fd0 = ::open("/dev/input/event0", O_RDONLY | O_NONBLOCK | O_CLOEXEC);
@@ -890,6 +947,7 @@ void KindlePlatform::processKeyEvent(const struct input_event& ev) {
   const uint64_t now = monotonicMs();
   if (ev.type == EV_KEY) {
     if (ev.code == KEY_POWER) {
+      if (ev.value != 2) log(std::string("[SLEEP] Power key ") + (ev.value ? "down" : "up"));
       if (ev.value == 1 && !powerDown_) {
         powerDown_ = true;
         powerDownAt_ = now;
@@ -1315,6 +1373,8 @@ void KindlePlatform::fallbackSleepUntilKey(bool frontlightWasOn) {
   for (const auto& entry : inputFds_) {
     if (entry.isKeys && entry.fd >= 0) pfds.push_back({entry.fd, POLLIN, 0});
   }
+  const size_t keyCount = pfds.size();
+  if (powerdListenerFd_ >= 0) pfds.push_back({powerdListenerFd_, POLLIN, 0});
   if (pfds.empty()) {
     log("[SLEEP] Warning: no key/lid input devices available for fallback wake poll");
     closeInputs();
@@ -1322,14 +1382,26 @@ void KindlePlatform::fallbackSleepUntilKey(bool frontlightWasOn) {
   }
   bool woke = false;
   bool pwrHeld = false;
+  bool powerdAsleep = false;
   uint64_t pwrAt = 0;
   struct input_event ev {};
   while (!woke) {
     int rc = ::poll(pfds.data(), pfds.size(), pwrHeld ? 100 : -1);
     if (rc < 0 && errno != EINTR) break;
-    for (const auto& p : pfds) {
+    if (pfds.size() > keyCount && (pfds[keyCount].revents & (POLLIN | POLLHUP))) {
+      // powerd went to sleep late after all: from here its outOfScreenSaver means awake.
+      for (const std::string& e : readPowerdEvents()) {
+        if (e == "goingToScreenSaver") powerdAsleep = true;
+        if (e == "outOfScreenSaver" && powerdAsleep) woke = true;
+      }
+      if (powerdListenerFd_ < 0 && pfds.size() > keyCount) pfds.resize(keyCount);
+      if (pfds.empty()) break;
+    }
+    for (size_t pi = 0; pi < keyCount && pi < pfds.size(); ++pi) {
+      const auto& p = pfds[pi];
       if ((p.revents & POLLIN) == 0) continue;
       while (::read(p.fd, &ev, sizeof(ev)) == static_cast<ssize_t>(sizeof(ev))) {
+        if (powerdAsleep) continue;  // powerd owns wake-up now
         if (ev.type == EV_KEY && ev.code == KEY_POWER) {
           if (ev.value == 1) {
             pwrHeld = true;
@@ -1384,8 +1456,9 @@ void KindlePlatform::enterSleep() {
     lipcGetStr("com.lab126.powerd", "state", state);
     if (state == "active" || state.empty()) {
       lipcSetInt("com.lab126.powerd", "powerButton", 1);
-      // Wait up to ~2s for powerd to confirm it is entering the screensaver.
-      const uint64_t deadline = monotonicMs() + 2000;
+      // Wait for powerd to confirm it is entering the screensaver. On PW3 this can take
+      // several seconds, and lipc-get-prop "state" may not answer at all.
+      const uint64_t deadline = monotonicMs() + (powerdListenerFd_ >= 0 ? 6000 : 2000);
       while (!asleep && monotonicMs() < deadline) {
         if (powerdListenerFd_ >= 0) {
           struct pollfd pfd {powerdListenerFd_, POLLIN, 0};
@@ -1396,7 +1469,7 @@ void KindlePlatform::enterSleep() {
         } else {
           ::usleep(200000);
         }
-        if (!asleep) {
+        if (!asleep && powerdListenerFd_ < 0) {
           state.clear();
           if (lipcGetStr("com.lab126.powerd", "state", state) && !state.empty() && state != "active") {
             asleep = true;
