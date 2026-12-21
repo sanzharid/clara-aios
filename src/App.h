@@ -2,6 +2,7 @@
 
 #include "core/AiEngine.h"
 #include "core/BookLibrary.h"
+#include "core/BookSearch.h"
 #include "core/DataStore.h"
 #include "gfx/Canvas.h"
 #include "gfx/FontEngine.h"
@@ -125,14 +126,34 @@ class App {
   std::vector<ReaderPage> readerPages_;  // the current chapter, laid out
   std::string readerPagesKey_;           // book, chapter and settings they were made for
 
-  enum class ReaderPanel { None, Menu, Text, Contents };
+  enum class ReaderPanel { None, Menu, Text, List, Selection };
   ReaderPanel readerPanel_ = ReaderPanel::None;
-  bool contentsShowBookmarks_ = false;
+  enum class ReaderList { Contents, Bookmarks, Highlights, Results };
+  ReaderList readerList_ = ReaderList::Contents;
   int contentsPage_ = 0;
   float scrubPct_ = -1.0f;        // progress slider position while a finger drags it
   int readerReturnChapter_ = -1;  // place before the last jump, -1 for none
   uint32_t readerReturnOffset_ = 0;
   bool readerHintShown_ = false;
+  uint64_t readerPageSinceMs_ = 0;  // when the page that is showing was opened
+
+  // Text the reader picked with a long press, as offsets into the current chapter
+  struct ReaderSelection {
+    uint32_t start = 0;
+    uint32_t end = 0;
+    uint32_t anchorStart = 0;  // the word that stays selected while a finger drags
+    uint32_t anchorEnd = 0;
+    bool dragging = false;
+    bool expanded = false;     // the text in the panel is shown in full
+    int highlight = -1;        // the saved highlight this is, or -1
+    std::string title;
+    std::string body;          // definition, note or answer
+  };
+  ReaderSelection selection_;
+  std::string searchQuery_;
+  std::string searchBookId_;
+  std::vector<TextMatch> searchResults_;
+  TextMatch searchMark_;  // the result that was opened, underlined until the page is turned
   std::string readerImageKey_;    // last decoded picture
   std::vector<uint8_t> readerImage_;
   int readerImageW_ = 0;
@@ -223,7 +244,7 @@ class App {
   void renderReaderSplit(const BookEntry& b, const SystemInfo& sys);
   void renderReaderMenu(const BookEntry& b, const SystemInfo& sys);
   void renderReaderTextPanel();
-  void renderReaderContents(const BookEntry& b);
+  void renderReaderList(const BookEntry& b);
   void drawReaderImage(const BookEntry& b, const LayoutImage& img, int x, int y);
   void renderMangaReader(const BookEntry& b, const SystemInfo& sys);
   void renderKnowledgeGraph(const SystemInfo& sys);
@@ -232,6 +253,8 @@ class App {
 
   void renderLibrary(const SystemInfo& sys);
   std::vector<const BookEntry*> libraryListing() const;
+  bool coversChanged_ = false;
+  void makeNextCover();
   void renderCopilot(const SystemInfo& sys);
   void renderNotebook(const SystemInfo& sys);
   void renderAudioPods(const SystemInfo& sys);
@@ -282,7 +305,22 @@ class App {
   void goToReaderPlace(BookEntry& b, int chapter, uint32_t offset, bool rememberReturn);
   void afterReaderMove(BookEntry& b);
   bool toggleReaderBookmark(BookEntry& b);
-  int readerContentsRows(const BookEntry& b) const;
+  int readerListRows(const BookEntry& b) const;
+  int readerPillLine(const ReaderPage& page) const;
+  int readerLineY(const ReaderPage& page, size_t line) const;
+  void trackReadingPace(BookEntry& b);
+  std::string readingTimeLeft(const BookEntry& b) const;
+  void openReaderSearch();
+  // Selection, highlights and notes (ReaderSelection.cpp)
+  bool startReaderSelection(int x, int y);
+  bool handleSelectionGesture(BookEntry& b, const InputEvent& ev);
+  bool handleSelectionHit(BookEntry& b, const std::string& id);
+  void describeSelection(const BookEntry& b);
+  int saveSelectionAsHighlight(BookEntry& b);
+  bool readerWordAt(const BookEntry& b, int x, int y, bool nearest, uint32_t& start, uint32_t& end) const;
+  std::vector<Rect> readerTextRects(const BookEntry& b, uint32_t start, uint32_t end) const;
+  void renderReaderSelection(const BookEntry& b);
+  void copyHighlightsToNotebook(const BookEntry& b);
   int readerPageIndex(const BookEntry& b) const { return pageForOffset(readerPages_, b.currentOffset); }
   void ensureReaderPagination();
   bool ensureMangaPageLoaded(const BookEntry& b);

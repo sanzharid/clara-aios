@@ -158,6 +158,7 @@ void App::openBook(const std::string& bookId, int chapterIdx) {
   activeBookId_ = b->id;
   paletteBookId_.clear();
   library_.setLastBookId(b->id);
+  libraryPage_ = 0;  // where this book is listed from now on
   if (b->isImageBook) {
     mangaZoom_ = 1.0f;
     mangaPanX_ = 0;
@@ -180,6 +181,9 @@ void App::openBook(const std::string& bookId, int chapterIdx) {
     }
     splitMode_ = 0;
     readerReturnChapter_ = -1;
+    readerPanel_ = ReaderPanel::None;
+    searchMark_ = {};
+    readerPageSinceMs_ = platform_.monotonicMs();
     ensureReaderPagination();
     if (!readerHintShown_) {
       readerHintShown_ = true;
@@ -507,6 +511,7 @@ void App::tick() {
     toastMsg_.clear();
     triggerRedraw(RefreshHint::FastPartial);
   }
+  makeNextCover();
   refreshStatusBarIfChanged();
   if (needsRedraw_) {
     render(pendingHint_);
@@ -564,6 +569,7 @@ void App::handleEvent(const InputEvent& ev) {
   }
 
   if (ev.type == InputEvent::LongPress) {
+    if (overlay_ == OverlayId::None && startReaderSelection(ev.x, ev.y)) return;
     if (overlay_ == OverlayId::None) {
       const std::string held = hits_.hitTest(ev.x, ev.y);
       if (held.rfind("dock:slot:", 0) == 0) {

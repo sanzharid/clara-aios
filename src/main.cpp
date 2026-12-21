@@ -1,4 +1,5 @@
 #include "App.h"
+#include "core/Dictionary.h"
 #include "core/ClockSettings.h"
 #include "net/OtaUpdater.h"
 #include "net/Sntp.h"
@@ -148,15 +149,24 @@ void writeReaderTestBooks(const std::string& booksDir) {
           longParagraphs("Beta", 20) + "<ul><li>first item</li><li><p>second item</p></li></ul></body></html>");
   add("OPS/text/two.xhtml", "<html><body><h1>Second</h1>" + longParagraphs("Gamma", 25) + "</body></html>");
   add("OPS/img/pic.png", std::string(static_cast<const char*>(png), pngLen));
+  std::string base64;
+  for (size_t i = 0; i < pngLen; i += 3) {
+    static const char* kDigits = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    const auto* p = static_cast<const unsigned char*>(png);
+    const size_t n = std::min<size_t>(3, pngLen - i);
+    const unsigned v = (p[i] << 16) | (n > 1 ? p[i + 1] << 8 : 0) | (n > 2 ? p[i + 2] : 0);
+    for (size_t k = 0; k < 4; ++k) base64 += k <= n ? kDigits[(v >> (18 - 6 * k)) & 63] : '=';
+  }
   mz_free(png);
   assert(mz_zip_writer_finalize_archive(&zip) && mz_zip_writer_end(&zip));
 
   std::ofstream fb(booksDir + "/Cyrillic.fb2", std::ios::binary);
   fb << "<?xml version=\"1.0\" encoding=\"windows-1251\"?><FictionBook><description><title-info><book-title>"
-        "\xCA\xED\xE8\xE3\xE0</book-title></title-info></description><body>"
+        "\xCA\xED\xE8\xE3\xE0</book-title><coverpage><image l:href=\"#c.png\"/></coverpage></title-info></description><body>"
         "<section><title><p>Part One</p></title><section><title><p>\xC3\xEB\xE0\xE2\xE0 1</p></title>"
         "<p><emphasis>\xCF\xF0\xE8\xE2\xE5\xF2</emphasis>, \xEC\xE8\xF0.</p></section>"
-        "<section><title><p>Two</p></title><p>More text.</p></section></section></body></FictionBook>";
+        "<section><title><p>Two</p></title><p>More text.</p></section></section></body><binary id=\"c.png\" content-type=\"image/png\">"
+     << base64 << "</binary></FictionBook>";
 }
 
 // Library shelves, read marks, hiding, and the menu that opens when a book is held.
@@ -320,6 +330,48 @@ void testLibrary(clara::App& app, clara::Platform& platform, const std::string& 
   app.handleEvent({InputEvent::LongPress, 500, 500});
   assert(shown("pal:act:daemon") && shown("pal:act:vibe") && tap("pal:close"));
 
+  // Covers and real titles appear by themselves, one per tick, and are kept for next time
+  {
+    std::filesystem::remove_all(dataDir + "/covers");
+    app.library().rescan();
+    assert(find("Reader Test.epub")->title == "Reader Test" && app.library().cover(*find("Reader Test.epub")) == nullptr);
+    app.navigateTo(ScreenId::Library);
+    assert(tap("lib:shelf:0"));
+    for (int page = 0; page < 5; ++page) {
+      for (int i = 0; i < 8; ++i) app.tick();
+      tap("lib:next");
+    }
+    const BookCover* c = app.library().cover(*find("Reader Test.epub"));
+    assert(c && c->w == 40 && c->h == 30 && c->gray[0] == 0x20 && find("Reader Test.epub")->title == "Café Stories");
+    assert(app.library().cover(*find("Cyrillic.fb2"))->w == 40 && find("Cyrillic.fb2")->title == "Книга");
+    assert(app.library().cover(*find("Compressed Paper.pdf"))->gray.empty());
+    assert(!find("Reader Test.epub")->loaded);
+    app.library().makeCover(*find("Short Comic.zip"));
+    assert(app.library().cover(*find("Short Comic.zip"))->w == 16);
+
+    BookLibrary again;
+    again.init(dataDir, booksDir);
+    BookEntry* b = again.findById(epub);
+    assert(again.cover(*b) && again.cover(*b)->w == 40 && b->title == "Café Stories");
+    std::ofstream(dataDir + "/covers/" + epub + ".cover") << "CLRCOV1\nold\n\n\n9999 9999\n";  // stale or damaged
+    again.rescan();
+    assert(again.cover(*again.findById(epub)) == nullptr);
+  }
+
+  // The book opened last comes first
+  app.openBook(fb2);
+  app.openBook(epub);
+  app.navigateTo(ScreenId::Library);
+  app.render();
+  assert(app.hits().hitTest(400, 300) == "lib:open:" + epub && app.hits().hitTest(400, 540) == "lib:open:" + fb2);
+  for (int i = 0; i < 8; ++i) app.tick();
+  shot("54_library_covers");
+  {
+    BookLibrary again;
+    again.init(dataDir, booksDir);
+    assert(again.findById(epub)->openOrder > again.findById(fb2)->openOrder && again.findById(fb2)->openOrder > 0);
+  }
+
   // Largest interface text still fits the cards
   app.navigateTo(ScreenId::Library);
   FontEngine& fonts = const_cast<FontEngine&>(app.fonts());
@@ -341,6 +393,15 @@ void testReader(clara::App& app, clara::Platform& platform, const std::string& d
     app.showToast("");
     app.render();
     hostSaveSnapshot(platform, name, app.canvas().data());
+  };
+  auto hasHit = [&](const char* id) {
+    app.render();
+    for (int y = 2; y < Canvas::HEIGHT; y += 4) {
+      for (int x = 2; x < Canvas::WIDTH; x += 4) {
+        if (app.hits().hitTest(x, y) == id) return true;
+      }
+    }
+    return false;
   };
   BookEntry* fb2 = nullptr;
   BookEntry* book = nullptr;
@@ -450,7 +511,7 @@ void testReader(clara::App& app, clara::Platform& platform, const std::string& d
   app.render();
   InputEvent drag;
   drag.type = InputEvent::DragMove;
-  for (int y = 1016; y < Canvas::HEIGHT && drag.startY == 0; ++y) {
+  for (int y = 972; y < Canvas::HEIGHT && drag.startY == 0; ++y) {
     if (app.hits().hitTest(536, y) == "reader:scrub") drag.startY = y + 20;
   }
   drag.startX = 300;
@@ -480,7 +541,7 @@ void testReader(clara::App& app, clara::Platform& platform, const std::string& d
     assert(pageText.compare(0, 200, app.currentReadingPassage(), 0, 200) == 0);  // same first lines on top
     assert(tap("reader:split_close") && app.currentReadingPassage() == pageText);
 
-    app.handleEvent({InputEvent::LongPress, 500, 500});
+    app.handleEvent({InputEvent::SwipeUp, 500, 1000, 500, 1400});
     assert(tap("pal:act:summarize"));
     app.waitForAsyncIdle();
     assert(book->currentOffset == at && tap("reader:split_close") && app.currentReadingPassage() == pageText);
@@ -503,12 +564,126 @@ void testReader(clara::App& app, clara::Platform& platform, const std::string& d
     app.render();
   }
 
+  // Folding and search
+  assert(foldText(" L’Été\u00A0 DÉJÀ ") == "l'ete deja" && foldText("Ёлка МИР") == "елка мир" && foldText("ŽŠ") == foldText("žš"));
+  {
+    const auto hits = searchBook(*book, "NAIVE cafe \"quotes\"");
+    assert(hits.size() == 1 && hits[0].chapter == 1);
+    assert(one.text.substr(hits[0].start, hits[0].end - hits[0].start) == "Naïve café “quotes”");
+    assert(searchBook(*book, "gamma").size() == 25 && searchBook(*book, "gamma", 7).size() == 7);
+    assert(searchBook(*book, "zebra").empty() && searchBook(*book, "  ").empty());
+    assert(searchBook(*fb2, "ПРИВЕТ").size() == 1);
+  }
+  {
+    uint32_t a = 0, z = 0;
+    const std::string t = "He said “don’t”—twice.";
+    assert(wordAround(t, 12, a, z) && t.substr(a, z - a) == "don’t");
+    assert(!wordAround(t, 2, a, z) && wordAround(t, 0, a, z) && a == 0 && z == 2);
+    assert(wordAround(t, static_cast<uint32_t>(t.size()) - 2, a, z) && t.substr(a, z - a) == "twice");
+  }
+
+  // Dictionary, with inflected and irregular forms
+  {
+    std::string head, def;
+    auto base = [&](const char* w) { return lookupWord(w, head, def) ? head : std::string("-"); };
+    assert(base("Paragraph") == "paragraph" && def.find("noun") != std::string::npos);
+    assert(base("went") == "go" && base("mice") == "mouse" && base("jumped") == "jump" && base("boxes") == "box");
+    assert(base("stopped") == "stopped" && def.rfind("Form of “stop”\nverb", 0) == 0 && def.find("nose") != std::string::npos);
+    assert(base("saw") == "saw" && def.find("Form of “see”") != std::string::npos);
+    assert(base("wolves") == "wolf" && base("smiled") == "smile" && base("dog’s") == "dog");
+    assert(base("a") == "a" && base("zymosis") == "zymosis" && base("qqqq") == "-" && base("") == "-" && base("мир") == "-");
+  }
+
+  // Hold a word for its definition, drag to select more, highlight it and add a note
+  {
+    const int wasChapter = book->currentChapter;
+    const uint32_t wasOffset = book->currentOffset;
+    app.openBook(book->id, 1);
+    assert(tap("reader:next_page"));
+    const uint32_t at = book->currentOffset;
+    app.render();
+    app.handleEvent({InputEvent::LongPress, 500, 500});
+    assert(hasHit("reader:sel_highlight"));
+    shot("41_reader_definition");
+    InputEvent move;
+    move.type = InputEvent::DragMove;
+    move.startX = 500;
+    move.startY = 500;
+    move.x = 800;
+    move.y = 590;
+    app.handleEvent(move);
+    app.render();
+    assert(!hasHit("reader:sel_highlight"));  // the panel is out of the way while dragging
+    move.type = InputEvent::DragEnd;
+    app.handleEvent(move);
+    shot("42_reader_selection");
+    assert(tap("reader:sel_highlight") && book->highlights.size() == 1 && book->currentOffset == at);
+    const Highlight first = book->highlights[0];
+    assert(first.end > first.start + 60 && first.text.size() >= 60);
+    shot("43_reader_highlight");
+
+    // Tap it to add a note, then remove a second one that touched nothing
+    assert(tap("reader:hl:0") && tap("reader:sel_note"));
+    for (char c : std::string("ok")) app.handleEvent({InputEvent::KeyChar, 0, 0, 0, 0, 0, 0, c});
+    app.handleEvent({InputEvent::KeyEnter});
+    assert(book->highlights.size() == 1 && book->highlights[0].note == "ok");
+    app.render();
+    app.handleEvent({InputEvent::LongPress, 500, 1000});
+    assert(tap("reader:sel_highlight") && book->highlights.size() == 2 && book->highlights[1].start > first.end);
+    shot("44_reader_notes");
+    assert(tap("reader:hl:1") && tap("reader:sel_highlight") && book->highlights.size() == 1);
+
+    // A selection that overlaps a highlight joins it and keeps its note
+    app.render();
+    app.handleEvent({InputEvent::LongPress, 500, 700});
+    move.type = InputEvent::DragMove;
+    move.startY = 700;
+    move.y = 540;
+    app.handleEvent(move);
+    move.type = InputEvent::DragEnd;
+    app.handleEvent(move);
+    assert(tap("reader:sel_highlight") && book->highlights.size() == 1);
+    assert(book->highlights[0].note == "ok" && book->highlights[0].start == first.start && book->highlights[0].end > first.end);
+
+    assert(tap("reader:menu") && tap("reader:contents") && tap("reader:tab_highlights"));
+    shot("45_reader_highlight_list");
+    assert(tap("reader:highlights_copy"));
+    const size_t notes = app.store().notes().size();
+    assert(tap("reader:highlights_copy") && app.store().notes().size() == notes);
+    assert(tap("reader:goto:0") && book->currentOffset <= first.start);
+
+    // Search from the menu, open a result, go back
+    app.render();
+    assert(tap("reader:menu") && tap("reader:search"));
+    for (char c : std::string("gamma 1")) app.handleEvent({InputEvent::KeyChar, 0, 0, 0, 0, 0, 0, c});
+    app.handleEvent({InputEvent::KeyEnter});
+    shot("46_reader_search");
+    assert(tap("reader:goto:3") && book->currentChapter == 2);
+    shot("47_reader_search_result");
+    assert(app.currentReadingPassage().find("Gamma 12") != std::string::npos);
+    assert(tap("reader:menu"));
+    shot("48_reader_menu");
+    assert(tap("reader:return") && book->currentChapter == 1);
+
+    // Reading pace: only pages that took a sensible time count
+    const float before = book->paceSeconds;
+    assert(tap("reader:close_panel") && tap("reader:next_page") && book->paceSeconds == before);
+    hostAdvanceClock(platform, 60 * 1000);
+    assert(tap("reader:next_page") && book->paceSeconds > before + 59.0f && book->paceBytes > 0.0f);
+
+    app.openBook(book->id, wasChapter);
+    book->currentOffset = wasOffset;
+    app.library().saveProgress();
+    app.render();
+  }
+
   // Place, bookmarks and last book survive a restart; so do entries of books that are missing now
   {
     BookLibrary again;
     again.init(dataDir, booksDir);
     BookEntry* b = again.findById(book->id);
     assert(again.lastBookId() == book->id && b->bookmarks.size() == 1 && b->bookmarks[0].offset == place);
+    assert(b->highlights.size() == 1 && b->highlights[0].note == "ok" && b->paceSeconds > 0.0f);
     assert(again.ensureLoaded(*b) && b->currentChapter == 2 && b->currentOffset == book->currentOffset);
     BookLibrary empty;
     empty.init(dataDir, "");
@@ -738,7 +913,7 @@ int main(int argc, char** argv) {
   // 7. Command Palette over Reader Focus
   app.navigateTo(clara::ScreenId::Reader);
   app.render();
-  app.handleEvent({clara::InputEvent::LongPress, 500, 500});
+  app.handleEvent({clara::InputEvent::SwipeUp, 500, 1000, 500, 1400});
   app.render();
   clara::hostSaveSnapshot(*platform, "08_command_palette", app.canvas().data());
   app.handleEvent({clara::InputEvent::Tap, 890, 1280});  // Esc close

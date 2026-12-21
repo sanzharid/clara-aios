@@ -1,5 +1,6 @@
 // The book reader: page, menu, text settings, contents and the AI split view.
 #include "App.h"
+#include "ui/ReaderParts.h"
 #include "ui/UiChrome.h"
 
 #include <algorithm>
@@ -10,11 +11,11 @@ namespace clara {
 
 namespace {
 
-constexpr int kTextTop = 92;
 constexpr int kTextBottom = Canvas::HEIGHT - 84;
 constexpr int kPillBand = 82;       // room for the inline AI context pill
-constexpr int kMenuTop = 1016;      // top edge of the menu at the bottom of the page
+constexpr int kMenuTop = 972;       // top edge of the menu at the bottom of the page
 constexpr int kTextPanelTop = 838;
+constexpr uint8_t kHighlightGray = 208;
 constexpr int kContentsRows = 11;
 constexpr int kScrubX = 196;
 constexpr int kScrubW = Canvas::WIDTH - 2 * kScrubX;
@@ -23,32 +24,6 @@ int splitDividerY(int splitMode) { return splitMode == 1 ? 752 : 450; }
 constexpr int kSplitTextTop = 144;
 
 int percentLabel(float pct) { return std::clamp(static_cast<int>(pct + 0.5f), 0, 100); }
-
-std::string plainRange(const std::string& text, uint32_t start, uint32_t end) {
-  std::string out;
-  end = std::min<uint32_t>(end, static_cast<uint32_t>(text.size()));
-  for (uint32_t i = start; i < end; ++i) {
-    if (text.compare(i, 3, kImageChar) == 0) {
-      i += 2;
-      continue;
-    }
-    const char c = text[i] == '\n' ? ' ' : text[i];
-    if (c != ' ' || (!out.empty() && out.back() != ' ')) out.push_back(c);
-  }
-  while (!out.empty() && out.back() == ' ') out.pop_back();
-  return out;
-}
-
-// First words of a page, cut at a character boundary.
-std::string snippetOf(const std::string& text) {
-  if (text.size() <= 90) return text;
-  size_t cut = text.rfind(' ', 90);
-  if (cut == std::string::npos || cut < 40) {
-    cut = 90;
-    while (cut > 0 && (static_cast<unsigned char>(text[cut]) & 0xC0) == 0x80) --cut;
-  }
-  return text.substr(0, cut);
-}
 
 // Averages blocks of pixels so that big scans stay smooth when drawn small.
 void shrinkForDisplay(std::vector<uint8_t>& gray, int& w, int& h, int targetW) {
@@ -126,7 +101,7 @@ void App::ensureReaderPagination() {
   if (splitMode_ == 0) {
     style.fontPx = cfg.readerFontSize;
     style.width = Canvas::WIDTH - 2 * cfg.readerMargin;
-    style.height = kTextBottom - kTextTop - (cfg.autoContextualizer ? kPillBand : 0);
+    style.height = kTextBottom - kReaderTextTop - (cfg.autoContextualizer ? kPillBand : 0);
   } else {
     style.fontPx = std::max(22, cfg.readerFontSize - 6);
     style.width = Canvas::WIDTH - 108;
@@ -148,6 +123,7 @@ void App::afterReaderMove(BookEntry& b) {
   ensureReaderPagination();
   const ReaderPage& page = readerPages_[static_cast<size_t>(readerPageIndex(b))];
   b.progressPct = bookPercentAt(b, b.currentChapter, page.end);
+  readerPageSinceMs_ = platform_.monotonicMs();
   library_.saveProgress();
   hasSynthesis_ = store_.config().autoContextualizer;
   if (hasSynthesis_) {
@@ -160,6 +136,9 @@ void App::afterReaderMove(BookEntry& b) {
 void App::turnReaderPage(BookEntry& b, int delta) {
   ensureReaderPagination();
   if (readerPages_.empty()) return;
+  if (delta > 0) trackReadingPace(b);
+  searchMark_ = {};
+  if (readerPanel_ == ReaderPanel::Selection) readerPanel_ = ReaderPanel::None;
   const int page = readerPageIndex(b) + delta;
   if (page >= 0 && page < static_cast<int>(readerPages_.size())) {
     b.currentOffset = readerPages_[static_cast<size_t>(page)].start;
@@ -181,6 +160,7 @@ void App::turnReaderPage(BookEntry& b, int delta) {
 
 void App::goToReaderPlace(BookEntry& b, int chapter, uint32_t offset, bool rememberReturn) {
   if (b.chapters.empty()) return;
+  searchMark_ = {};
   if (rememberReturn) {
     readerReturnChapter_ = b.currentChapter;
     readerReturnOffset_ = b.currentOffset;
@@ -223,13 +203,92 @@ bool App::toggleReaderBookmark(BookEntry& b) {
   return added;
 }
 
-int App::readerContentsRows(const BookEntry& b) const {
-  return static_cast<int>(contentsShowBookmarks_ ? b.bookmarks.size() : b.toc.size());
+int App::readerListRows(const BookEntry& b) const {
+  switch (readerList_) {
+    case ReaderList::Contents: return static_cast<int>(b.toc.size());
+    case ReaderList::Bookmarks: return static_cast<int>(b.bookmarks.size());
+    case ReaderList::Highlights: return static_cast<int>(b.highlights.size());
+    case ReaderList::Results: return static_cast<int>(searchResults_.size());
+  }
+  return 0;
+}
+
+// Learns how fast this book is being read from pages that were really read, not skipped
+// or left open.
+void App::trackReadingPace(BookEntry& b) {
+  const ReaderPage& page = readerPages_[static_cast<size_t>(readerPageIndex(b))];
+  const float seconds = static_cast<float>(platform_.monotonicMs() - readerPageSinceMs_) / 1000.0f;
+  const float bytes = static_cast<float>(page.end - page.start);
+  if (seconds < 3.0f || seconds > 300.0f || bytes > seconds * 120.0f) return;
+  b.paceBytes += bytes;
+  b.paceSeconds += seconds;
+  if (b.paceSeconds > 3600.0f) {  // recent reading counts most
+    b.paceBytes /= 2.0f;
+    b.paceSeconds /= 2.0f;
+  }
+}
+
+std::string App::readingTimeLeft(const BookEntry& b) const {
+  const ReaderPage& page = readerPages_[static_cast<size_t>(readerPageIndex(b))];
+  const std::string& text = b.chapters[static_cast<size_t>(b.currentChapter)].text;
+  if (b.chapterStarts.size() <= b.chapters.size()) return {};
+  // Start from 250 words a minute and let real reading take over within a few minutes.
+  const size_t sample = std::min<size_t>(text.size(), 4000);
+  size_t chars = 1;
+  for (size_t i = 0; i < sample; ++i) chars += (static_cast<unsigned char>(text[i]) & 0xC0) != 0x80;
+  const float bytesPerChar = std::max(1.0f, static_cast<float>(sample) / static_cast<float>(chars));
+  const float perMinute = (b.paceBytes + 3.0f * 1500.0f * bytesPerChar) / (b.paceSeconds / 60.0f + 3.0f);
+
+  const size_t here = b.chapterStarts[static_cast<size_t>(b.currentChapter)] + page.start;
+  const size_t end = b.chapterStarts.back();
+  size_t next = end;
+  for (const auto& e : b.toc) {
+    const size_t at = b.chapterStarts[static_cast<size_t>(e.chapter)] + e.offset;
+    if (at >= b.chapterStarts[static_cast<size_t>(b.currentChapter)] + page.end) {
+      next = at;
+      break;
+    }
+  }
+  auto label = [&](size_t bytes) {
+    const int min = std::max(1, static_cast<int>(static_cast<float>(bytes) / perMinute + 0.5f));
+    if (min < 60) return std::to_string(min) + " min";
+    return std::to_string(min / 60) + " h" + (min % 60 ? " " + std::to_string(min % 60) + " min" : "");
+  };
+  std::string out = label(end - here) + " left in book";
+  if (!b.toc.empty() && next < end) out = label(next - here) + " left in chapter  •  " + out;
+  return out;
+}
+
+int App::readerPillLine(const ReaderPage& page) const {
+  const int count = static_cast<int>(page.lines.size());
+  if (!store_.config().autoContextualizer || count <= 2) return -1;
+  return std::min(3, std::max(1, count / 3));
+}
+
+int App::readerLineY(const ReaderPage& page, size_t line) const {
+  const int pill = readerPillLine(page);
+  return kReaderTextTop + page.lines[line].y + (pill >= 0 && static_cast<int>(line) >= pill ? kPillBand : 0);
+}
+
+void App::openReaderSearch() {
+  readerPanel_ = ReaderPanel::None;
+  openKeyboard("Search in this book", "", [this](const std::string& q) {
+    BookEntry* b = library_.findById(activeBookId_);
+    if (!b || foldText(q).empty()) return;
+    searchQuery_ = q;
+    searchBookId_ = b->id;
+    searchResults_ = searchBook(*b, q);
+    readerList_ = ReaderList::Results;
+    contentsPage_ = 0;
+    readerPanel_ = ReaderPanel::List;
+    triggerRedraw(RefreshHint::GrayPartial);
+  });
 }
 
 bool App::handleReaderGesture(const InputEvent& ev) {
   BookEntry* b = library_.findById(activeBookId_);
   if (!b || b->isImageBook || b->chapters.empty()) return false;
+  if (readerPanel_ == ReaderPanel::Selection && handleSelectionGesture(*b, ev)) return true;
 
   if (ev.type == InputEvent::DragMove || ev.type == InputEvent::DragEnd ||
       ((ev.type == InputEvent::SwipeLeft || ev.type == InputEvent::SwipeRight) &&
@@ -248,7 +307,7 @@ bool App::handleReaderGesture(const InputEvent& ev) {
 
   if (ev.type == InputEvent::SwipeLeft || ev.type == InputEvent::SwipeRight) {
     const int delta = ev.type == InputEvent::SwipeLeft ? 1 : -1;
-    if (readerPanel_ == ReaderPanel::Contents) {
+    if (readerPanel_ == ReaderPanel::List) {
       handleReaderHit(delta > 0 ? "reader:list_next" : "reader:list_prev", ev.x);
     } else {
       turnReaderPage(*b, delta);
@@ -290,6 +349,7 @@ bool App::handleReaderHit(const std::string& id, int x) {
   if (id == "reader:menu") { show(ReaderPanel::Menu); return true; }
   if (id == "reader:close_panel") { show(ReaderPanel::None); return true; }
   if (id == "reader:noop") return true;
+  if (handleSelectionHit(*b, id)) return true;
 
   if (id == "reader:bookmark") {
     toggleReaderBookmark(*b);
@@ -329,16 +389,20 @@ bool App::handleReaderHit(const std::string& id, int x) {
     return true;
   }
 
-  // Contents and bookmarks
-  if (id == "reader:contents" || id == "reader:tab_contents" || id == "reader:tab_bookmarks") {
-    contentsShowBookmarks_ = id == "reader:tab_bookmarks";
-    const int current = contentsShowBookmarks_ ? 0 : std::max(0, tocIndexAt(*b, b->currentChapter, b->currentOffset));
+  // Contents, bookmarks, highlights and search results
+  if (id == "reader:contents" || id == "reader:tab_contents" || id == "reader:tab_bookmarks" ||
+      id == "reader:tab_highlights") {
+    readerList_ = id == "reader:tab_bookmarks"    ? ReaderList::Bookmarks
+                  : id == "reader:tab_highlights" ? ReaderList::Highlights
+                                                  : ReaderList::Contents;
+    const int current = readerList_ == ReaderList::Contents
+                            ? std::max(0, tocIndexAt(*b, b->currentChapter, b->currentOffset)) : 0;
     contentsPage_ = current / kContentsRows;
-    show(ReaderPanel::Contents);
+    show(ReaderPanel::List);
     return true;
   }
   if (id == "reader:list_prev" || id == "reader:list_next") {
-    const int pages = std::max(1, (readerContentsRows(*b) + kContentsRows - 1) / kContentsRows);
+    const int pages = std::max(1, (readerListRows(*b) + kContentsRows - 1) / kContentsRows);
     const int next = std::clamp(contentsPage_ + (id == "reader:list_next" ? 1 : -1), 0, pages - 1);
     if (next != contentsPage_) {
       contentsPage_ = next;
@@ -349,22 +413,44 @@ bool App::handleReaderHit(const std::string& id, int x) {
   if (id.rfind("reader:goto:", 0) == 0) {
     const size_t i = static_cast<size_t>(std::atoi(id.c_str() + 12));
     readerPanel_ = ReaderPanel::None;
-    if (contentsShowBookmarks_ && i < b->bookmarks.size()) {
+    if (static_cast<int>(i) >= readerListRows(*b)) return true;
+    if (readerList_ == ReaderList::Results) {
+      const TextMatch match = searchResults_[i];
+      goToReaderPlace(*b, match.chapter, match.start, true);
+      searchMark_ = match;
+    } else if (readerList_ == ReaderList::Highlights) {
+      goToReaderPlace(*b, b->highlights[i].chapter, b->highlights[i].start, true);
+    } else if (readerList_ == ReaderList::Bookmarks) {
       goToReaderPlace(*b, b->bookmarks[i].chapter, b->bookmarks[i].offset, true);
-    } else if (!contentsShowBookmarks_ && i < b->toc.size()) {
+    } else {
       goToReaderPlace(*b, b->toc[i].chapter, b->toc[i].offset, true);
     }
     return true;
   }
   if (id.rfind("reader:unmark:", 0) == 0) {
     const size_t i = static_cast<size_t>(std::atoi(id.c_str() + 14));
-    if (i < b->bookmarks.size()) b->bookmarks.erase(b->bookmarks.begin() + static_cast<std::ptrdiff_t>(i));
-    const int pages = std::max(1, (readerContentsRows(*b) + kContentsRows - 1) / kContentsRows);
+    const auto at = static_cast<std::ptrdiff_t>(i);
+    if (readerList_ == ReaderList::Highlights && i < b->highlights.size()) b->highlights.erase(b->highlights.begin() + at);
+    if (readerList_ == ReaderList::Bookmarks && i < b->bookmarks.size()) b->bookmarks.erase(b->bookmarks.begin() + at);
+    const int pages = std::max(1, (readerListRows(*b) + kContentsRows - 1) / kContentsRows);
     contentsPage_ = std::min(contentsPage_, pages - 1);
     library_.saveProgress();
     triggerRedraw(RefreshHint::GrayPartial);
     return true;
   }
+
+  if (id == "reader:search") {
+    if (searchBookId_ != b->id || searchResults_.empty()) {
+      openReaderSearch();
+    } else {
+      readerList_ = ReaderList::Results;
+      contentsPage_ = 0;
+      show(ReaderPanel::List);
+    }
+    return true;
+  }
+  if (id == "reader:search_new") { openReaderSearch(); return true; }
+  if (id == "reader:highlights_copy") { copyHighlightsToNotebook(*b); return true; }
 
   // Text settings. The place in the book is a text offset, so it survives all of these.
   if (id == "reader:text") { show(ReaderPanel::Text); return true; }
@@ -497,8 +583,8 @@ void App::renderReader(const SystemInfo& sys) {
     return;
   }
   ensureReaderPagination();
-  if (readerPanel_ == ReaderPanel::Contents) {
-    renderReaderContents(*b);
+  if (readerPanel_ == ReaderPanel::List) {
+    renderReaderList(*b);
     return;
   }
   if (splitMode_ != 0) {
@@ -506,11 +592,12 @@ void App::renderReader(const SystemInfo& sys) {
     return;
   }
   renderReaderPage(*b, sys);
-  if (readerPanel_ != ReaderPanel::None) {
+  if (readerPanel_ != ReaderPanel::None && !(readerPanel_ == ReaderPanel::Selection && selection_.dragging)) {
     // A tap on the page itself closes the panel.
     hits_.clear();
     hits_.add("reader:close_panel", {0, 0, Canvas::WIDTH, Canvas::HEIGHT});
     if (readerPanel_ == ReaderPanel::Menu) renderReaderMenu(*b, sys);
+    else if (readerPanel_ == ReaderPanel::Selection) renderReaderSelection(*b);
     else renderReaderTextPanel();
   }
 }
@@ -537,8 +624,8 @@ void App::renderReaderPage(const BookEntry& b, const SystemInfo& sys) {
   // Left side: back. Right side: forward. Middle and top: menu. Top right corner: bookmark.
   const int side = Canvas::WIDTH * 30 / 100;
   hits_.add("reader:menu", {0, 0, Canvas::WIDTH, Canvas::HEIGHT});
-  hits_.add("reader:prev_page", {0, kTextTop, side, Canvas::HEIGHT - kTextTop});
-  hits_.add("reader:next_page", {Canvas::WIDTH - side, kTextTop, side, Canvas::HEIGHT - kTextTop});
+  hits_.add("reader:prev_page", {0, kReaderTextTop, side, Canvas::HEIGHT - kReaderTextTop});
+  hits_.add("reader:next_page", {Canvas::WIDTH - side, kReaderTextTop, side, Canvas::HEIGHT - kReaderTextTop});
   hits_.add("reader:bookmark", {Canvas::WIDTH - 150, 0, 150, 110});
 
   const BookChapter& ch = b.chapters[static_cast<size_t>(b.currentChapter)];
@@ -562,9 +649,9 @@ void App::renderReaderPage(const BookEntry& b, const SystemInfo& sys) {
   fonts_.drawText(canvas_, Canvas::WIDTH - 40 - 260, footY,
                   std::to_string(percentLabel(bookPercentAt(b, b.currentChapter, page.end))) + "%", footRight);
 
-  const bool ai = store_.config().autoContextualizer && page.lines.size() > 2;
   const int count = static_cast<int>(page.lines.size());
-  const int pillLine = ai ? std::min(3, std::max(1, count / 3)) : -1;
+  const int pillLine = readerPillLine(page);
+  const bool ai = pillLine >= 0;
   const int bracketFrom = pillLine + 1;
   const int bracketTo = std::min(count - 1, bracketFrom + 3);
   int badgeLine = -1;
@@ -574,10 +661,24 @@ void App::renderReaderPage(const BookEntry& b, const SystemInfo& sys) {
       if (lineRight(page.lines[static_cast<size_t>(k)]) + 76 <= Canvas::WIDTH - 2 * left) badgeLine = k;
     }
   }
+  for (size_t i = 0; i < b.highlights.size(); ++i) {
+    const Highlight& h = b.highlights[i];
+    if (h.chapter != b.currentChapter) continue;
+    for (const Rect& r : readerTextRects(b, h.start, h.end)) {
+      canvas_.fillRect(r.x, r.y, r.w, r.h, kHighlightGray);
+      if (!h.note.empty()) canvas_.fillRect(r.x, r.y + r.h - 3, r.w, 3, color::BLACK);  // has a note
+      hits_.add("reader:hl:" + std::to_string(i), r);
+    }
+  }
+  if (searchMark_.chapter == b.currentChapter) {
+    for (const Rect& r : readerTextRects(b, searchMark_.start, searchMark_.end)) {
+      canvas_.drawRect(r.x - 5, r.y, r.w + 10, r.h, color::BLACK, 3);
+    }
+  }
   for (int i = 0; i < count; ++i) {
     const LayoutLine& line = page.lines[static_cast<size_t>(i)];
-    if (i == pillLine) pillY = kTextTop + line.y + 6;
-    const int y = kTextTop + line.y + (pillY >= 0 ? kPillBand : 0);
+    if (i == pillLine) pillY = kReaderTextTop + line.y + 6;
+    const int y = readerLineY(page, static_cast<size_t>(i));
     drawPageLine(canvas_, fonts_, ch.text, line, left, y);
     if (ai && i == bracketFrom) bracketTop = y - 2;
     if (ai && i == bracketTo) bracketBottom = y + line.h;
@@ -588,7 +689,7 @@ void App::renderReaderPage(const BookEntry& b, const SystemInfo& sys) {
       fonts_.drawText(canvas_, bx + 8, by + 5, "✦1", {FontStyle::SansBold, 20, color::BLACK, TextAlign::Left, 0});
     }
   }
-  auto shifted = [&](int y) { return kTextTop + y + (pillY >= 0 && kTextTop + y >= pillY - 6 ? kPillBand : 0); };
+  auto shifted = [&](int y) { return kReaderTextTop + y + (pillY >= 0 && kReaderTextTop + y >= pillY - 6 ? kPillBand : 0); };
   for (int r : page.rules) {
     const int y = shifted(r);
     canvas_.drawLine(Canvas::WIDTH / 2 - 90, y, Canvas::WIDTH / 2 + 90, y, color::INK_MUTED, 2);
@@ -621,6 +722,17 @@ void App::renderReaderPage(const BookEntry& b, const SystemInfo& sys) {
     const int rx = Canvas::WIDTH - 84;
     canvas_.fillRect(rx, 0, 36, 62, color::BLACK);
     for (int k = 0; k < 18; ++k) canvas_.fillRect(rx + k, 62 - k, 36 - 2 * k, 1, color::WHITE);
+  }
+
+  if (readerPanel_ == ReaderPanel::Selection) {
+    // Black and white only, so it can follow a finger with the fastest screen update.
+    for (const Rect& r : readerTextRects(b, selection_.start, selection_.end)) {
+      for (int y = std::max(0, r.y); y < std::min(Canvas::HEIGHT, r.y + r.h); ++y) {
+        for (int x = std::max(0, r.x); x < std::min(Canvas::WIDTH, r.x + r.w); ++x) {
+          canvas_.setPixel(x, y, static_cast<uint8_t>(255 - canvas_.getPixel(x, y)));
+        }
+      }
+    }
   }
 
   if (store_.config().readerDarkPage) {
@@ -672,7 +784,10 @@ void App::renderReaderMenu(const BookEntry& b, const SystemInfo& sys) {
                    false, IconKind::Back, true, 23, 14);
   }
 
-  const int trackY = top + 128;
+  fonts_.drawText(canvas_, 40, top + 66, readingTimeLeft(b),
+                  {FontStyle::SansRegular, 21, color::INK_MUTED, TextAlign::Left, canReturn ? 680 : Canvas::WIDTH - 80});
+
+  const int trackY = top + 172;
   ui::drawButton(canvas_, fonts_, hits_, "reader:prev_chapter", 32, trackY - 36, 116, 72, "", false, IconKind::Back, true, 24, 14);
   ui::drawButton(canvas_, fonts_, hits_, "reader:next_chapter", Canvas::WIDTH - 148, trackY - 36, 116, 72, "", false,
                  IconKind::ChevronRight, true, 24, 14);
@@ -690,12 +805,14 @@ void App::renderReaderMenu(const BookEntry& b, const SystemInfo& sys) {
 
   const auto marks = bookmarksOnPage(b, page);
   const bool marked = marks.first != marks.second;
+  const int row1 = top + 238, row2 = top + 348;
+  const int w4 = (Canvas::WIDTH - 64 - 48) / 4;
+  ui::drawButton(canvas_, fonts_, hits_, "reader:contents", 32, row1, w4, 92, "Contents", false, IconKind::Book, false, 25, 16);
+  ui::drawButton(canvas_, fonts_, hits_, "reader:search", 32 + w4 + 16, row1, w4, 92, "Search", false, IconKind::Search, true, 25, 16);
+  ui::drawButton(canvas_, fonts_, hits_, "reader:text", 32 + 2 * (w4 + 16), row1, w4, 92, "Aa  Text", false, IconKind::Gear, false, 25, 16);
+  ui::drawButton(canvas_, fonts_, hits_, "reader:bookmark", 32 + 3 * (w4 + 16), row1, w4, 92,
+                 marked ? "Bookmarked" : "Bookmark", marked, IconKind::Check, false, 25, 16);
   const int w3 = (Canvas::WIDTH - 64 - 32) / 3;
-  const int row1 = top + 194, row2 = top + 304;
-  ui::drawButton(canvas_, fonts_, hits_, "reader:contents", 32, row1, w3, 92, "Contents", false, IconKind::Book, true, 25, 16);
-  ui::drawButton(canvas_, fonts_, hits_, "reader:text", 32 + w3 + 16, row1, w3, 92, "Aa  Text", false, IconKind::Gear, false, 25, 16);
-  ui::drawButton(canvas_, fonts_, hits_, "reader:bookmark", 32 + 2 * (w3 + 16), row1, w3, 92,
-                 marked ? "Bookmarked" : "Bookmark", marked, IconKind::Check, marked, 25, 16);
   ui::drawButton(canvas_, fonts_, hits_, "reader:ask", 32, row2, w3, 92, "✦ Ask Clara AI", false, IconKind::Sparkle, false, 25, 16);
   ui::drawButton(canvas_, fonts_, hits_, "reader:annotate", 32 + w3 + 16, row2, w3, 92, "Annotate", false, IconKind::Annotate, true, 25, 16);
   ui::drawButton(canvas_, fonts_, hits_, "reader:synthesize", 32 + 2 * (w3 + 16), row2, w3, 92, "✦ Synthesize", false,
@@ -752,47 +869,76 @@ void App::renderReaderTextPanel() {
   choice("Page", "reader:page_light", "Light", "reader:page_dark", "Dark", !cfg.readerDarkPage);
 }
 
-void App::renderReaderContents(const BookEntry& b) {
+void App::renderReaderList(const BookEntry& b) {
   hits_.add("reader:noop", {0, 0, Canvas::WIDTH, Canvas::HEIGHT});
   canvas_.drawIcon(IconKind::Close, 52, 52, 28, color::BLACK);
   hits_.add("reader:close_panel", {0, 0, 120, 104});
   fonts_.drawText(canvas_, 118, (104 - fonts_.lineHeight(FontStyle::SansBold, 28)) / 2, b.title,
                   {FontStyle::SansBold, 28, color::BLACK, TextAlign::Left, Canvas::WIDTH - 158});
-  const int tabW = (Canvas::WIDTH - 64 - 16) / 2;
-  ui::drawButton(canvas_, fonts_, hits_, "reader:tab_contents", 32, 112, tabW, 76, "Contents",
-                 !contentsShowBookmarks_, IconKind::Book, false, 25, 14);
-  ui::drawButton(canvas_, fonts_, hits_, "reader:tab_bookmarks", 32 + tabW + 16, 112, tabW, 76,
-                 "Bookmarks (" + std::to_string(b.bookmarks.size()) + ")", contentsShowBookmarks_, IconKind::Book, false, 25, 14);
+  if (readerList_ == ReaderList::Results) {
+    const size_t n = searchResults_.size();
+    const std::string found = n == 0 ? "No results" : n >= 500 ? "First 500 results" : n == 1 ? "1 result" : std::to_string(n) + " results";
+    fonts_.drawText(canvas_, 40, 112 + (76 - fonts_.lineHeight(FontStyle::SansBold, 26)) / 2, found + " for “" + searchQuery_ + "”",
+                    {FontStyle::SansBold, 26, color::BLACK, TextAlign::Left, Canvas::WIDTH - 360});
+    ui::drawButton(canvas_, fonts_, hits_, "reader:search_new", Canvas::WIDTH - 292, 112, 260, 76, "New search", false,
+                   IconKind::Search, true, 24, 14);
+  } else {
+    const int tabW = (Canvas::WIDTH - 64 - 32) / 3;
+    auto tab = [&](int i, const char* id, const std::string& label, ReaderList list) {
+      ui::drawButton(canvas_, fonts_, hits_, id, 32 + i * (tabW + 16), 112, tabW, 76, label, readerList_ == list,
+                     IconKind::Book, false, 24, 14);
+    };
+    tab(0, "reader:tab_contents", "Contents", ReaderList::Contents);
+    tab(1, "reader:tab_bookmarks", "Bookmarks (" + std::to_string(b.bookmarks.size()) + ")", ReaderList::Bookmarks);
+    tab(2, "reader:tab_highlights", "Highlights (" + std::to_string(b.highlights.size()) + ")", ReaderList::Highlights);
+  }
 
-  const int rows = readerContentsRows(b);
+  const int rows = readerListRows(b);
   const int pages = std::max(1, (rows + kContentsRows - 1) / kContentsRows);
   const int pg = std::clamp(contentsPage_, 0, pages - 1);
   if (rows == 0) {
-    fonts_.drawWrappedText(canvas_, 100, 520, Canvas::WIDTH - 200, 240,
-                           contentsShowBookmarks_
-                               ? "No bookmarks yet. Tap the top right corner of a page to add one."
-                               : "This book has no table of contents.",
+    const char* empty = readerList_ == ReaderList::Contents ? "This book has no table of contents."
+                        : readerList_ == ReaderList::Bookmarks
+                            ? "No bookmarks yet. Tap the top right corner of a page to add one."
+                        : readerList_ == ReaderList::Highlights
+                            ? "No highlights yet. Hold your finger on a word, then drag to select more."
+                            : "These words are not in this book.";
+    fonts_.drawWrappedText(canvas_, 100, 520, Canvas::WIDTH - 200, 240, empty,
                            {FontStyle::SansRegular, 27, color::INK_MUTED, TextAlign::Center, 0, 12});
   }
 
   constexpr int kRowH = 100;
   int y = 206;
-  const int current = contentsShowBookmarks_ ? -1 : tocIndexAt(b, b.currentChapter, b.currentOffset);
+  const int current = readerList_ == ReaderList::Contents ? tocIndexAt(b, b.currentChapter, b.currentOffset) : -1;
   for (int i = pg * kContentsRows; i < std::min(rows, (pg + 1) * kContentsRows); ++i) {
     const size_t idx = static_cast<size_t>(i);
-    const int chapter = contentsShowBookmarks_ ? b.bookmarks[idx].chapter : b.toc[idx].chapter;
-    const uint32_t offset = contentsShowBookmarks_ ? b.bookmarks[idx].offset : b.toc[idx].offset;
+    int chapter = 0;
+    uint32_t offset = 0;
+    std::string text, note;
+    switch (readerList_) {
+      case ReaderList::Contents: chapter = b.toc[idx].chapter; offset = b.toc[idx].offset; break;
+      case ReaderList::Bookmarks:
+        chapter = b.bookmarks[idx].chapter; offset = b.bookmarks[idx].offset; text = b.bookmarks[idx].snippet; break;
+      case ReaderList::Highlights:
+        chapter = b.highlights[idx].chapter; offset = b.highlights[idx].start;
+        text = b.highlights[idx].text; note = b.highlights[idx].note; break;
+      case ReaderList::Results:
+        chapter = searchResults_[idx].chapter; offset = searchResults_[idx].start; text = searchResults_[idx].snippet; break;
+    }
     const std::string pct = std::to_string(percentLabel(bookPercentAt(b, chapter, offset))) + "%";
     hits_.add("reader:goto:" + std::to_string(i), {0, y, Canvas::WIDTH, kRowH});
-    if (contentsShowBookmarks_) {
+    if (readerList_ != ReaderList::Contents) {
+      const bool removable = readerList_ != ReaderList::Results;
+      const int maxW = Canvas::WIDTH - (removable ? 180 : 80);
       const int toc = tocIndexAt(b, chapter, offset);
-      fonts_.drawText(canvas_, 40, y + 8, b.bookmarks[idx].snippet,
-                      {FontStyle::SerifRegular, 32, color::BLACK, TextAlign::Left, Canvas::WIDTH - 180});
+      fonts_.drawText(canvas_, 40, y + 8, text, {FontStyle::SerifRegular, 32, color::BLACK, TextAlign::Left, maxW});
       fonts_.drawText(canvas_, 40, y + 56,
-                      pct + "  •  " + (toc >= 0 ? b.toc[static_cast<size_t>(toc)].title : b.title),
-                      {FontStyle::SansRegular, 20, color::INK_MUTED, TextAlign::Left, Canvas::WIDTH - 180});
-      canvas_.drawIcon(IconKind::Close, Canvas::WIDTH - 62, y + kRowH / 2, 24, color::INK_MUTED);
-      hits_.add("reader:unmark:" + std::to_string(i), {Canvas::WIDTH - 120, y, 120, kRowH});
+                      pct + "  •  " + (!note.empty() ? "Note: " + note : toc >= 0 ? b.toc[static_cast<size_t>(toc)].title : b.title),
+                      {FontStyle::SansRegular, 20, color::INK_MUTED, TextAlign::Left, maxW});
+      if (removable) {
+        canvas_.drawIcon(IconKind::Close, Canvas::WIDTH - 62, y + kRowH / 2, 24, color::INK_MUTED);
+        hits_.add("reader:unmark:" + std::to_string(i), {Canvas::WIDTH - 120, y, 120, kRowH});
+      }
     } else {
       const int inset = 40 + std::min(b.toc[idx].depth, 4) * 44;
       const FontStyle st = i == current ? FontStyle::SansBold : FontStyle::SansRegular;
@@ -805,11 +951,15 @@ void App::renderReaderContents(const BookEntry& b) {
     canvas_.drawLine(40, y + kRowH - 1, Canvas::WIDTH - 40, y + kRowH - 1, color::BORDER_LIGHT, 1);
     y += kRowH;
   }
+  if (readerList_ == ReaderList::Highlights && rows > 0) {
+    ui::drawButton(canvas_, fonts_, hits_, "reader:highlights_copy", Canvas::WIDTH / 2 - 180, Canvas::HEIGHT - 116, 360, 84,
+                   "Copy to Notebook", false, IconKind::Notebook, false, 24, 14);
+  }
 
   if (pages > 1) {
     const int by = Canvas::HEIGHT - 116;
     ui::drawButton(canvas_, fonts_, hits_, "reader:list_prev", 32, by, 220, 84, "Previous", false, IconKind::Back, false, 24, 14);
-    fonts_.drawText(canvas_, Canvas::WIDTH / 2, by + (84 - fonts_.lineHeight(FontStyle::SansBold, 24)) / 2,
+    if (readerList_ != ReaderList::Highlights) fonts_.drawText(canvas_, Canvas::WIDTH / 2, by + (84 - fonts_.lineHeight(FontStyle::SansBold, 24)) / 2,
                     std::to_string(pg + 1) + " / " + std::to_string(pages),
                     {FontStyle::SansBold, 24, color::BLACK, TextAlign::Center, 0});
     ui::drawButton(canvas_, fonts_, hits_, "reader:list_next", Canvas::WIDTH - 252, by, 220, 84, "Next", false,

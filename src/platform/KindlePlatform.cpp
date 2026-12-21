@@ -864,7 +864,16 @@ void KindlePlatform::handleTouchSync() {
     int dx = curX_ - startX_;
     int dy = curY_ - startY_;
     if (longPressFired_) {
-      // already emitted LongPress
+      // A drag that began with a long press selects text; say where it stopped.
+      if (dragging_) {
+        InputEvent ev;
+        ev.type = InputEvent::DragEnd;
+        ev.x = ev.endX = curX_;
+        ev.y = ev.endY = curY_;
+        ev.startX = startX_;
+        ev.startY = startY_;
+        pendingEvents_.push_back(ev);
+      }
     } else if (held <= TOUCH_SWIPE_MAX_MS &&
                (std::abs(dx) >= TOUCH_SWIPE_MIN_PX || std::abs(dy) >= TOUCH_SWIPE_MIN_PX)) {
       InputEvent ev;

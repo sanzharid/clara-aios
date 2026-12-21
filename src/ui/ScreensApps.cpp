@@ -18,7 +18,35 @@ std::vector<const BookEntry*> App::libraryListing() const {
     if (libraryShelf_ != 2 && libraryStatus_ != 0 && b.isRead() != (libraryStatus_ == 2)) continue;
     out.push_back(&b);
   }
+  // Last opened first, then what was started before that was kept track of, then the rest.
+  std::stable_sort(out.begin(), out.end(), [](const BookEntry* a, const BookEntry* b) {
+    if (a->openOrder != b->openOrder) return a->openOrder > b->openOrder;
+    return (a->progressPct > 0.0f) > (b->progressPct > 0.0f);
+  });
   return out;
+}
+
+namespace {
+constexpr int kLibraryPerPage = 4;
+}
+
+// Makes one missing cover at a time, so taps are still handled in between, and draws the
+// page again once all of them are there.
+void App::makeNextCover() {
+  if (screen_ != ScreenId::Library || overlay_ != OverlayId::None || needsRedraw_ || asyncBusy_.load()) return;
+  const std::vector<const BookEntry*> listing = libraryListing();
+  const size_t from = static_cast<size_t>(std::max(0, libraryPage_) * kLibraryPerPage);
+  for (size_t i = from; i < std::min(listing.size(), from + kLibraryPerPage); ++i) {
+    BookEntry* b = library_.findById(listing[i]->id);
+    if (!b || library_.cover(*b)) continue;
+    library_.makeCover(*b);
+    coversChanged_ = true;
+    return;
+  }
+  if (coversChanged_) {
+    coversChanged_ = false;
+    triggerRedraw(RefreshHint::GrayPartial);
+  }
 }
 
 void App::renderLibrary(const SystemInfo& sys) {
@@ -50,7 +78,7 @@ void App::renderLibrary(const SystemInfo& sys) {
   }
 
   const std::vector<const BookEntry*> listing = libraryListing();
-  const int perPage = 4;
+  const int perPage = kLibraryPerPage;
   const int totalPages = std::max(1, static_cast<int>((listing.size() + perPage - 1) / perPage));
   libraryPage_ = std::clamp(libraryPage_, 0, totalPages - 1);
 
@@ -69,17 +97,26 @@ void App::renderLibrary(const SystemInfo& sys) {
   for (int i = 0; i < perPage; ++i) {
     size_t idx = static_cast<size_t>(libraryPage_ * perPage + i);
     if (idx >= listing.size()) break;
-    const auto& b = *listing[idx];
+    BookEntry* entry = library_.findById(listing[idx]->id);
+    if (!entry) continue;
+    const BookCover* cover = library_.cover(*entry);
+    const BookEntry& b = *entry;
 
     canvas_.fillRoundedRect(32, y, Canvas::WIDTH - 64, cardH, 20, color::WHITE);
     canvas_.drawRoundedRect(32, y, Canvas::WIDTH - 64, cardH, 20, color::BLACK, 2);
     hits_.add("lib:open:" + b.id, {32, y, Canvas::WIDTH - 64, cardH});
 
-    canvas_.fillRoundedRect(56, y + 22, 112, 174, 12, color::SURFACE);
-    canvas_.drawRoundedRect(56, y + 22, 112, 174, 12, color::BORDER_MED, 2);
-    canvas_.drawIcon(b.isImageBook ? IconKind::Image : IconKind::Book, 112, y + 92, 52, color::BLACK);
-    fonts_.drawText(canvas_, 62, y + 154, b.format == "CBZ" && b.fileShelf == BookShelf::Files ? "ZIP" : b.format,
-                    {FontStyle::SansBold, 20, color::INK_MUTED, TextAlign::Center, 100});
+    if (cover && !cover->gray.empty()) {
+      const int cx = 50 + (BookLibrary::kCoverW - cover->w) / 2, cy = y + (cardH - cover->h) / 2;
+      canvas_.drawGrayscaleImage(cover->gray.data(), cover->w, cover->h, {cx, cy, cover->w, cover->h}, false);
+      canvas_.drawRect(cx - 1, cy - 1, cover->w + 2, cover->h + 2, color::BORDER_MED, 1);
+    } else {
+      canvas_.fillRoundedRect(56, y + 22, 112, 174, 12, color::SURFACE);
+      canvas_.drawRoundedRect(56, y + 22, 112, 174, 12, color::BORDER_MED, 2);
+      canvas_.drawIcon(b.isImageBook ? IconKind::Image : IconKind::Book, 112, y + 92, 52, color::BLACK);
+      fonts_.drawText(canvas_, 62, y + 154, b.format == "CBZ" && b.fileShelf == BookShelf::Files ? "ZIP" : b.format,
+                      {FontStyle::SansBold, 20, color::INK_MUTED, TextAlign::Center, 100});
+    }
 
     fonts_.drawText(canvas_, 194, y + 22, b.title,
                     {FontStyle::SerifBold, 32, color::BLACK, TextAlign::Left, Canvas::WIDTH - 260});
