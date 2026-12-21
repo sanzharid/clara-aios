@@ -218,6 +218,7 @@ void DataStore::loadConfig() {
   config_.uiFontFamily = doc["uiFontFamily"] | "Noto Sans";
   config_.readerFontFamily = doc["readerFontFamily"] | "Noto Serif";
   config_.hideSampleBook = doc["hideSampleBook"] | false;
+  config_.sleepTimeoutMin = std::clamp(doc["sleepTimeoutMin"] | 10, 0, 120);
 }
 
 void DataStore::saveConfig() {
@@ -237,6 +238,7 @@ void DataStore::saveConfig() {
   doc["uiFontFamily"] = config_.uiFontFamily;
   doc["readerFontFamily"] = config_.readerFontFamily;
   doc["hideSampleBook"] = config_.hideSampleBook;
+  doc["sleepTimeoutMin"] = config_.sleepTimeoutMin;
   std::string out;
   serializeJsonPretty(doc, out);
   writeFileText(fs::path(dataDir_) / "config.json", out);

@@ -41,6 +41,7 @@ std::unique_ptr<Platform> createHostPlatform(const std::string& fontsDir,
 void hostSaveSnapshot(Platform& p, const std::string& name, const uint8_t* grayBuf);
 int hostGetSleepCount(Platform& p);
 void hostSetOnEnterSleep(Platform& p, std::function<void()> cb);
+void hostAdvanceClock(Platform& p, uint64_t ms);
 }  // namespace clara
 
 namespace {
@@ -774,6 +775,46 @@ int main(int argc, char** argv) {
     clara::hostSaveSnapshot(*platform, "16b_advanced_hw_ota", app.canvas().data());
     app.handleEvent({clara::InputEvent::Tap, 906, 1072});  // Suspend / Sleep Device
     assert(clara::hostGetSleepCount(*platform) == 3);
+
+    // Sleep timer: Quick Settings button cycles 10 -> 15 -> ... -> Never -> 2 and persists
+    app.navigateTo(clara::ScreenId::Reader);
+    app.render();
+    assert(app.store().config().sleepTimeoutMin == 10);
+    app.handleEvent({clara::InputEvent::Tap, 900, 40});  // Open Quick Settings
+    app.render();
+    assert(app.hits().hitTest(536, 980) == "qs:sleep_timer");
+    clara::hostSaveSnapshot(*platform, "17b_quick_settings_sleep_timer", app.canvas().data());
+    app.handleEvent({clara::InputEvent::Tap, 536, 980});
+    assert(app.store().config().sleepTimeoutMin == 15);
+    for (int i = 0; i < 3; ++i) app.handleEvent({clara::InputEvent::Tap, 536, 980});  // 30, 60, Never
+    assert(app.store().config().sleepTimeoutMin == 0);
+    app.handleEvent({clara::InputEvent::Tap, 536, 980});
+    assert(app.store().config().sleepTimeoutMin == 2);
+    app.handleEvent({clara::InputEvent::Tap, 950, 60});  // Close Quick Settings
+    app.render();
+
+    // Auto-sleep fires only after the idle timeout; any input restarts the countdown
+    clara::hostAdvanceClock(*platform, 119 * 1000);
+    app.tick();
+    assert(clara::hostGetSleepCount(*platform) == 3);
+    app.handleEvent({clara::InputEvent::KeyBackspace});  // any input counts as activity
+    clara::hostAdvanceClock(*platform, 119 * 1000);
+    app.tick();
+    assert(clara::hostGetSleepCount(*platform) == 3);
+    clara::hostAdvanceClock(*platform, 2 * 1000);
+    app.tick();
+    assert(clara::hostGetSleepCount(*platform) == 4);
+    // Waking restarts the countdown, so it doesn't immediately sleep again
+    app.tick();
+    assert(clara::hostGetSleepCount(*platform) == 4);
+
+    // "Never" disables auto-sleep
+    app.store().config().sleepTimeoutMin = 0;
+    clara::hostAdvanceClock(*platform, 3 * 60 * 60 * 1000);
+    app.tick();
+    assert(clara::hostGetSleepCount(*platform) == 4);
+    app.store().config().sleepTimeoutMin = 10;
+    app.store().saveConfig();
     std::printf("SLEEP_TESTS_PASSED\n");
   }
 

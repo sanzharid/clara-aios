@@ -56,6 +56,7 @@ bool App::init() {
   // Always listen on :8080 when Wi-Fi is up so OTA updates, Vibe Studio & file drops work from any screen
   fileDrop_.start(platform_.booksDir(), platform_.vaultDir(), 8080, platform_.appDir(), platform_.dataDir());
 
+  lastActivityMs_ = platform_.monotonicMs();
   render(RefreshHint::FullFlash);
   return true;
 }
@@ -451,6 +452,9 @@ void App::render(RefreshHint hint) {
 }
 
 void App::enterSleepMode() {
+  if (sleeping_) return;
+  // Restart the idle countdown first: waitForAsyncIdle() runs tick(), which checks auto-sleep.
+  lastActivityMs_ = platform_.monotonicMs();
   waitForAsyncIdle();
   library_.saveProgress();
   store_.saveConfig();
@@ -465,10 +469,33 @@ void App::enterSleepMode() {
   platform_.enterSleep();
 
   sleeping_ = false;
+  lastActivityMs_ = platform_.monotonicMs();
   if (restartFileDrop) {
     fileDrop_.start(platform_.booksDir(), platform_.vaultDir(), 8080, platform_.appDir(), platform_.dataDir());
   }
   render(RefreshHint::FullFlash);
+}
+
+void App::cycleSleepTimeout() {
+  static const int kSteps[] = {2, 5, 10, 15, 30, 60, 0};
+  const int cur = store_.config().sleepTimeoutMin;
+  int next = kSteps[0];
+  for (size_t i = 0; i < sizeof(kSteps) / sizeof(kSteps[0]); ++i) {
+    if (kSteps[i] == cur) {
+      next = kSteps[(i + 1) % (sizeof(kSteps) / sizeof(kSteps[0]))];
+      break;
+    }
+  }
+  store_.config().sleepTimeoutMin = next;
+  store_.saveConfig();
+  lastActivityMs_ = platform_.monotonicMs();
+}
+
+bool App::autoSleepAllowed() const {
+  if (sleeping_ || asyncBusy_.load()) return false;
+  // Live dashboards (Vibe apps with auto-refresh) are meant to stay on screen.
+  if (screen_ == ScreenId::VibeAppRun && vibeRuntime_.manifest().refreshSec >= 10) return false;
+  return true;
 }
 
 void App::tick() {
@@ -495,6 +522,7 @@ void App::tick() {
     return;
   }
   if (fileDrop_.consumeUploadsDirty()) {
+    lastActivityMs_ = platform_.monotonicMs();
     library_.rescan();
     refreshDirListing();
     showToast("New file uploaded via Wi-Fi!");
@@ -537,10 +565,19 @@ void App::tick() {
     render(pendingHint_);
     pendingHint_ = RefreshHint::FastPartial;
   }
+  const int sleepMin = store_.config().sleepTimeoutMin;
+  if (sleepMin > 0 && autoSleepAllowed()) {
+    const uint64_t now = platform_.monotonicMs();
+    if (now >= lastActivityMs_ && now - lastActivityMs_ >= static_cast<uint64_t>(sleepMin) * 60000ull) {
+      platform_.log("[SLEEP] Idle for " + std::to_string(sleepMin) + " min -> auto-sleep");
+      enterSleepMode();
+    }
+  }
 }
 
 void App::handleEvent(const InputEvent& ev) {
   if (ev.type == InputEvent::None) return;
+  lastActivityMs_ = platform_.monotonicMs();
 
   if (ev.type == InputEvent::PowerLongExit) {
 #ifdef CLARA_KINDLE
@@ -552,13 +589,14 @@ void App::handleEvent(const InputEvent& ev) {
     return;
   }
 
-  // Drop stale touch/key events while a network async request is running
-  if (asyncBusy_.load()) return;
-
+  // The power button and cover must always sleep the device, even mid-request.
   if (ev.type == InputEvent::PowerShort) {
     enterSleepMode();
     return;
   }
+
+  // Drop stale touch/key events while a network async request is running
+  if (asyncBusy_.load()) return;
 
   // Direct PC keyboard input when Keyboard overlay is open (Emulator convenience)
   if (overlay_ == OverlayId::Keyboard) {

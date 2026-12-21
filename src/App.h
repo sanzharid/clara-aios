@@ -77,6 +77,7 @@ class App {
   std::vector<ScreenId> navStack_;
   OverlayId overlay_ = OverlayId::None;
   bool sleeping_ = false;
+  uint64_t lastActivityMs_ = 0;  // last user input, drives the auto-sleep timer
   bool exitRequested_ = false;
   bool restartRequested_ = false;
   bool needsRedraw_ = true;
@@ -240,6 +241,8 @@ class App {
   void cycleReaderFontFamily();
   void toggleBookAiContext();
   void enterSleepMode();
+  void cycleSleepTimeout();
+  bool autoSleepAllowed() const;
   void renderSleepScreen(const SystemInfo& sys);
 };
 
