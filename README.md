@@ -96,6 +96,8 @@ python release.py --build --dry-run
 python release.py --build [--notes notes.md] [--targets kobo|kindle]
 ```
 
+Instead of step 3 you can publish from GitHub: **Actions → Release → Run workflow** on `main`. It runs the host tests, then the same `release.py --build` with the repo's token.
+
 The script refuses to publish if a binary was built with a different version than the tag (otherwise devices would install it and keep offering the same update), if the tag already exists, or if the commit isn't pushed. Each release is created as a draft, the zip, binary and `SHA256SUMS` are uploaded, and only then is it published, so a device never sees a half-uploaded release.
 
 ### Local Wi-Fi Push & Pull URL Fallback
