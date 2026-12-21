@@ -18,14 +18,44 @@ void App::renderCommandPalette() {
   const int mx = 52;
   const int my = 118;
   const int mw = Canvas::WIDTH - 104;  // 968
-  const int mh = 1214;
+
+  struct ActionDef {
+    std::string id;
+    IconKind icon;
+    std::string label;
+  };
+  std::vector<ActionDef> actions;
+  const BookEntry* book = paletteBook();
+  if (book) {
+    actions.push_back({"pal:book:open", IconKind::Book, "Open"});
+    if (book->shelf() != BookShelf::Files) {
+      actions.push_back({"pal:book:read", IconKind::Check, book->isRead() ? "Mark as unread" : "Mark as read"});
+    }
+    if (book->fileShelf == BookShelf::Files) {
+      actions.push_back({"pal:book:shelf", IconKind::Folder, book->keepInBooks ? "Move back to Files" : "Move to Books"});
+    }
+    actions.push_back({"pal:book:hide", IconKind::Lock, book->hidden ? "Show in Library again" : "Hide from Library"});
+  }
+  actions.push_back({"pal:act:summarize", IconKind::Sparkle, "Summarize current reading section"});
+  actions.push_back({"pal:act:graph", IconKind::Sparkle, "Add concept to Knowledge Graph"});
+  actions.push_back({"pal:act:cards", IconKind::Brain, "Generate flashcards & Anki sync"});
+  actions.push_back({"pal:act:note", IconKind::Annotate, "Create new Markdown note"});
+  if (screen_ != ScreenId::Library) {
+    actions.push_back({"pal:act:xref", IconKind::Graph, "Cross-reference page with Second Brain"});
+    actions.push_back({"pal:act:lookup", IconKind::Book, "AI terminology & translation lookup"});
+    actions.push_back({"pal:act:vibe", IconKind::Sparkle, "Open Vibe Studio (AI App Builder)"});
+    actions.push_back({"pal:act:daemon", IconKind::Gear, "Open System Controls & Daemon"});
+  }
+
+  const int rows = paletteResultText_.empty() ? static_cast<int>(actions.size()) : 8;
+  const int mh = 446 + 96 * rows;
 
   canvas_.fillRoundedRect(mx + 6, my + 8, mw, mh, 26, color::INK_MUTED);
   canvas_.fillRoundedRect(mx, my, mw, mh, 26, color::WHITE);
   canvas_.drawRoundedRect(mx, my, mw, mh, 26, color::BLACK, 3);
   hits_.add("pal:noop", {mx, my, mw, mh});
 
-  fonts_.drawText(canvas_, mx + 36, my + 32, "✦ CLARA COMMAND PALETTE",
+  fonts_.drawText(canvas_, mx + 36, my + 32, book ? book->title : "✦ CLARA COMMAND PALETTE",
                   {FontStyle::SansBold, 29, color::BLACK, TextAlign::Left, mw - 130});
   canvas_.drawIcon(IconKind::Close, mx + mw - 54, my + 50, 32, color::BLACK);
   hits_.add("pal:close", {mx + mw - 100, my + 10, 90, 80});
@@ -50,33 +80,17 @@ void App::renderCommandPalette() {
     ui::drawButton(canvas_, fonts_, hits_, "pal:close", mx + mw - 296, resY + 322, 240, 72,
                    "Done", true, IconKind::Check, false, 24, 14);
   } else {
-    fonts_.drawText(canvas_, mx + 36, barY + 112, "Quick Actions",
-                    {FontStyle::SansBold, 25, color::INK_BODY, TextAlign::Left, 400});
-
-    struct ActionDef {
-      const char* id;
-      IconKind icon;
-      const char* label;
-    };
-    static constexpr ActionDef kActions[8] = {
-        {"pal:act:summarize", IconKind::Sparkle, "Summarize current reading section"},
-        {"pal:act:graph", IconKind::Sparkle, "Add concept to Knowledge Graph"},
-        {"pal:act:cards", IconKind::Brain, "Generate flashcards & Anki sync"},
-        {"pal:act:note", IconKind::Annotate, "Create new Markdown note"},
-        {"pal:act:xref", IconKind::Graph, "Cross-reference page with Second Brain"},
-        {"pal:act:lookup", IconKind::Book, "AI terminology & translation lookup"},
-        {"pal:act:vibe", IconKind::Sparkle, "Open Vibe Studio (AI App Builder)"},
-        {"pal:act:daemon", IconKind::Gear, "Open System Controls & Daemon"},
-    };
+    fonts_.drawText(canvas_, mx + 36, barY + 112, book ? book->author : "Quick Actions",
+                    {FontStyle::SansBold, 25, color::INK_BODY, TextAlign::Left, mw - 72});
 
     int ay = barY + 150;
-    for (int i = 0; i < 8; ++i) {
+    for (const auto& action : actions) {
       canvas_.fillRoundedRect(mx + 32, ay, mw - 64, 86, 16, color::WHITE);
       canvas_.drawRoundedRect(mx + 32, ay, mw - 64, 86, 16, color::BORDER_LIGHT, 2);
-      canvas_.drawIcon(kActions[i].icon, mx + 76, ay + 43, 32, color::BLACK);
-      fonts_.drawText(canvas_, mx + 120, ay + 25, kActions[i].label,
+      canvas_.drawIcon(action.icon, mx + 76, ay + 43, 32, color::BLACK);
+      fonts_.drawText(canvas_, mx + 120, ay + 25, action.label,
                       {FontStyle::SansRegular, 26, color::BLACK, TextAlign::Left, mw - 170});
-      hits_.add(kActions[i].id, {mx + 32, ay, mw - 64, 86});
+      hits_.add(action.id, {mx + 32, ay, mw - 64, 86});
       ay += 96;
     }
   }
@@ -425,9 +439,49 @@ void App::renderKeyboard() {
                  "Done", true, IconKind::Check, false, 27, 14);
 }
 
+void App::openCommandPalette(const std::string& bookId) {
+  paletteResultText_.clear();
+  paletteBookId_ = bookId;
+  overlay_ = OverlayId::CommandPalette;
+  triggerRedraw(RefreshHint::GrayPartial);
+}
+
+BookEntry* App::paletteBook() {
+  return screen_ == ScreenId::Library && !paletteBookId_.empty() ? library_.findById(paletteBookId_) : nullptr;
+}
+
+void App::setBookRead(BookEntry& b, bool read) {
+  b.setRead(read);
+  library_.saveProgress();
+  showToast(read ? "Marked as read" : "Marked as unread");
+  triggerRedraw(RefreshHint::GrayPartial);
+}
+
+void App::runPaletteBookAction(const std::string& action) {
+  BookEntry* b = paletteBook();
+  overlay_ = OverlayId::None;
+  triggerRedraw(RefreshHint::GrayPartial);
+  if (!b) return;
+  if (action == "open") {
+    openBook(b->id);
+  } else if (action == "read") {
+    setBookRead(*b, !b->isRead());
+  } else if (action == "hide") {
+    b->hidden = !b->hidden;
+    library_.saveProgress();
+    showToast(b->hidden ? "Hidden. Find it under Hidden." : "Back in the Library");
+  } else if (action == "shelf") {
+    b->keepInBooks = !b->keepInBooks;
+    library_.saveProgress();
+    showToast(b->keepInBooks ? "Moved to Books" : "Moved to Files");
+  }
+}
+
 void App::runPaletteAction(const std::string& actionId) {
   std::string passage = currentReadingPassage();
-  BookEntry* b = library_.findById(activeBookId_);
+  BookEntry* held = paletteBook();
+  BookEntry* b = held ? held : library_.findById(activeBookId_);
+  const std::string bookId = b ? b->id : activeBookId_;
   int chIdx = b ? b->currentChapter : 0;
   std::string sourceRef = b ? (b->title + " (Ch. " + std::to_string(chIdx + 1) + ")") : "Clara Reader";
 
@@ -435,7 +489,7 @@ void App::runPaletteAction(const std::string& actionId) {
     // Only a text page in the reader has the split view. Anywhere else the answer
     // belongs on the screen it was asked from, not in whichever book was open last.
     const bool inBook = screen_ == ScreenId::Reader && b && !b->isImageBook;
-    const BookEntry* source = screen_ == ScreenId::Reader ? b : nullptr;
+    const BookEntry* source = screen_ == ScreenId::Reader ? b : held;
     if (inBook) overlay_ = OverlayId::None;
     auto res = std::make_shared<SynthesisResult>();
     runAsync("✦ Summarizing this page...", [this, source, chIdx, passage, res]() {
@@ -453,9 +507,9 @@ void App::runPaletteAction(const std::string& actionId) {
     });
   } else if (actionId == "pal:act:graph") {
     overlay_ = OverlayId::None;
-    openKeyboard("Concept name to add to Graph", "", [this, sourceRef](const std::string& conceptName) {
+    openKeyboard("Concept name to add to Graph", "", [this, sourceRef, bookId](const std::string& conceptName) {
       if (conceptName.empty()) return;
-      store_.addOrConnectNode(conceptName, "Gestalt Perception", {sourceRef, "book", activeBookId_, 0});
+      store_.addOrConnectNode(conceptName, "Gestalt Perception", {sourceRef, "book", bookId, 0});
       showToast("Captured '" + conceptName + "' to Graph");
     });
   } else if (actionId == "pal:act:cards") {
@@ -528,6 +582,10 @@ bool App::handleOverlayHit(const std::string& id, int x, int y) {
           navigateTo(ScreenId::Copilot);
         });
       });
+      return true;
+    }
+    if (id.rfind("pal:book:", 0) == 0) {
+      runPaletteBookAction(id.substr(9));
       return true;
     }
     if (id.rfind("pal:act:", 0) == 0) {

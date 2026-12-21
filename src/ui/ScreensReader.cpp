@@ -90,9 +90,18 @@ std::string App::currentReadingPassage() {
   if (screen_ == ScreenId::Browser) {
     return browser_.currentPage().prose.substr(0, std::min<size_t>(browser_.currentPage().prose.size(), 900));
   }
+  // With a Library book held, the passage is the page that book was left on.
+  if (const BookEntry* held = paletteBook(); held && held->id != activeBookId_) {
+    std::string id = held->id;
+    std::swap(activeBookId_, id);
+    std::string passage = currentReadingPassage();
+    std::swap(activeBookId_, id);
+    return passage;
+  }
   BookEntry* b = library_.findById(activeBookId_);
   if (!b) return {};
   library_.ensureLoaded(*b);
+  if (!b->isImageBook && b->chapters.empty()) return {};
   if (b->isImageBook) {
     return "Manga/Comic: " + b->title + " (Page " + std::to_string(b->currentPage + 1) + " of " +
            std::to_string(b->imageEntries.size()) + ")";

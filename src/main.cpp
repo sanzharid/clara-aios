@@ -159,6 +159,181 @@ void writeReaderTestBooks(const std::string& booksDir) {
         "<section><title><p>Two</p></title><p>More text.</p></section></section></body></FictionBook>";
 }
 
+// Library shelves, read marks, hiding, and the menu that opens when a book is held.
+void testLibrary(clara::App& app, clara::Platform& platform, const std::string& dataDir, const std::string& booksDir) {
+  using namespace clara;
+  std::ofstream(booksDir + "/my api key.txt") << "not-a-book";
+  std::ofstream(booksDir + "/Plain Novel.txt") << "It was a dark and stormy night.\n\nThe end came soon.";
+  std::ofstream(booksDir + "/readme.md") << "# Readme";
+  size_t pngLen = 0;
+  const std::vector<unsigned char> pixels(16 * 16, 0x40);
+  void* png = tdefl_write_image_to_png_file_in_memory(pixels.data(), 16, 16, 1, &pngLen);
+  assert(png);
+  auto writeZip = [&](const std::string& name, const std::vector<std::string>& entries) {
+    const std::string path = booksDir + "/" + name;
+    std::remove(path.c_str());
+    mz_zip_archive zip{};
+    assert(mz_zip_writer_init_file(&zip, path.c_str(), 0));
+    for (const auto& e : entries) assert(mz_zip_writer_add_mem(&zip, e.c_str(), png, pngLen, MZ_NO_COMPRESSION));
+    assert(mz_zip_writer_finalize_archive(&zip) && mz_zip_writer_end(&zip));
+  };
+  writeZip("Plugin Backup.zip", {"main.lua", "meta.lua", "icon.png"});
+  writeZip("Short Comic.zip", {"01.png", "02.png", "info.xml"});
+  mz_free(png);
+  app.library().rescan();
+
+  auto find = [&](const std::string& file) {
+    for (auto& b : app.library().books()) {
+      if (b.path == booksDir + "/" + file) return &b;
+    }
+    assert(false);
+    return static_cast<BookEntry*>(nullptr);
+  };
+  auto send = [&](InputEvent::Type type, const std::string& id) {
+    app.render();
+    for (int y = 2; y < Canvas::HEIGHT; y += 4) {
+      for (int x = 2; x < Canvas::WIDTH; x += 4) {
+        if (app.hits().hitTest(x, y) != id) continue;
+        app.handleEvent({type, x, y});
+        app.render();
+        return true;
+      }
+    }
+    return false;
+  };
+  auto tap = [&](const std::string& id) { return send(InputEvent::Tap, id); };
+  auto shown = [&](const std::string& id) {
+    app.render();
+    for (int y = 2; y < Canvas::HEIGHT; y += 4) {
+      for (int x = 2; x < Canvas::WIDTH; x += 4) {
+        if (app.hits().hitTest(x, y) == id) return true;
+      }
+    }
+    return false;
+  };
+  // Whether a book is on any page of the shelf that is showing.
+  auto listed = [&](const std::string& bookId) {
+    for (int i = 0; i < 10; ++i) tap("lib:prev");
+    for (int i = 0; i < 10; ++i) {
+      if (shown("lib:open:" + bookId)) return true;
+      tap("lib:next");
+    }
+    return false;
+  };
+  auto shot = [&](const char* name) {
+    app.showToast("");
+    app.render();
+    hostSaveSnapshot(platform, name, app.canvas().data());
+  };
+
+  const std::string key = find("my api key.txt")->id, novel = find("Plain Novel.txt")->id;
+  const std::string epub = find("Reader Test.epub")->id, fb2 = find("Sample Fiction.fb2")->id;
+  const std::string comic = find("Short Comic.zip")->id, backup = find("Plugin Backup.zip")->id;
+  auto entry = [&](const std::string& id) { return app.library().findById(id); };
+
+  // Books only by default; other files have their own shelf
+  app.navigateTo(ScreenId::Library);
+  assert(tap("lib:shelf:0") && tap("lib:status:0"));
+  assert(listed(epub) && listed(fb2) && listed(find("Compressed Paper.pdf")->id));
+  for (const std::string& id : {key, novel, comic, backup, find("readme.md")->id, find("Web Clip.html")->id}) assert(!listed(id));
+  assert(tap("lib:shelf:1") && listed(comic) && !listed(backup) && !listed(epub));
+  assert(tap("lib:shelf:2") && listed(key) && listed(backup) && listed(novel) && !listed(comic) && !listed(epub));
+  assert(listed(backup));
+  shot("48_library_files");
+
+  // A text file that is a book can be moved, and moved back
+  assert(listed(novel) && send(InputEvent::LongPress, "lib:open:" + novel));
+  assert(!shown("pal:book:read") && tap("pal:book:shelf") && !listed(novel));
+  assert(tap("lib:shelf:0") && listed(novel));
+
+  // Read marks: the button on the card, the filters, and the menu
+  assert(listed(fb2) && !entry(fb2)->isRead() && tap("lib:read:" + fb2) && entry(fb2)->isRead());
+  shot("49_library_books");
+  assert(tap("lib:status:2") && listed(fb2) && !listed(novel));
+  assert(tap("lib:status:1") && !listed(fb2) && listed(novel));
+  assert(tap("lib:status:2") && send(InputEvent::LongPress, "lib:open:" + fb2));
+  assert(tap("pal:book:read") && !entry(fb2)->isRead() && !listed(fb2));
+  // Finishing a book marks it read; unmarking it holds until it is finished again
+  BookEntry probe;
+  probe.progressPct = 100.0f;
+  assert(probe.isRead());
+  probe.setRead(false);
+  assert(!probe.isRead() && probe.readMark == 0);
+  {
+    BookEntry* b = entry(fb2);
+    b->progressPct = 100.0f;
+    b->setRead(false);
+    app.library().saveProgress();
+    assert(!b->isRead());
+    b->progressPct = 40.0f;
+    app.library().saveProgress();
+    b->progressPct = 100.0f;
+    assert(b->isRead());
+    b->progressPct = 10.0f;
+    app.library().saveProgress();
+  }
+
+  // The menu for a held book has its own actions and none of the unrelated links
+  assert(tap("lib:status:0") && listed(epub) && send(InputEvent::LongPress, "lib:open:" + epub));
+  for (const char* gone : {"pal:act:xref", "pal:act:lookup", "pal:act:vibe", "pal:act:daemon"}) assert(!shown(gone));
+  assert(shown("pal:book:open") && shown("pal:book:read") && !shown("pal:book:shelf") && shown("pal:act:summarize"));
+  shot("50_library_menu");
+
+  // Its AI actions are about the held book, not the one that was open last
+  app.openBook("master-emissary", 1);
+  const std::string openPassage = app.currentReadingPassage();
+  app.navigateTo(ScreenId::Library);
+  assert(listed(novel) && send(InputEvent::LongPress, "lib:open:" + novel));
+  assert(app.currentReadingPassage().find("dark and stormy") != std::string::npos);
+  assert(tap("pal:close"));
+  app.navigateTo(ScreenId::Reader);
+  assert(app.currentReadingPassage() == openPassage);
+
+  // Hiding takes a book off its shelf and out of the count; it can be brought back
+  app.navigateTo(ScreenId::Library);
+  const size_t count = app.library().visibleBookCount();
+  assert(listed(epub) && send(InputEvent::LongPress, "lib:open:" + epub) && tap("pal:book:hide"));
+  assert(!listed(epub) && app.library().visibleBookCount() == count - 1);
+  assert(std::filesystem::exists(booksDir + "/Reader Test.epub"));
+  assert(tap("lib:shelf:3") && listed(epub) && !listed(fb2));
+  shot("51_library_hidden");
+
+  // Everything set here survives a restart
+  entry(fb2)->setRead(true);
+  app.library().saveProgress();
+  {
+    BookLibrary again;
+    again.init(dataDir, booksDir);
+    assert(again.findById(epub)->hidden && !again.findById(fb2)->hidden && again.findById(fb2)->isRead());
+    assert(again.findById(novel)->shelf() == BookShelf::Books && again.findById(key)->shelf() == BookShelf::Files);
+  }
+  assert(listed(epub) && send(InputEvent::LongPress, "lib:open:" + epub) && tap("pal:book:hide"));
+  assert(!listed(epub));
+  shot("52_library_nothing_hidden");
+  assert(tap("lib:shelf:0") && listed(epub));
+
+  // Holding an empty spot opens the short general menu; other screens keep the full one
+  app.handleEvent({InputEvent::LongPress, 6, 700});
+  app.render();
+  assert(!shown("pal:book:open") && shown("pal:act:note") && !shown("pal:act:daemon") && tap("pal:close"));
+  app.navigateTo(ScreenId::Workspace);
+  app.handleEvent({InputEvent::LongPress, 500, 500});
+  assert(shown("pal:act:daemon") && shown("pal:act:vibe") && tap("pal:close"));
+
+  // Largest interface text still fits the cards
+  app.navigateTo(ScreenId::Library);
+  FontEngine& fonts = const_cast<FontEngine&>(app.fonts());
+  const int scale = app.store().config().uiFontScalePct;
+  fonts.setUiScalePct(145);
+  shot("53_library_large_text");
+  fonts.setUiScalePct(scale);
+  for (const char* name : {"my api key.txt", "Plain Novel.txt", "readme.md", "Plugin Backup.zip", "Short Comic.zip"}) {
+    std::filesystem::remove(booksDir + "/" + name);
+  }
+  app.library().rescan();
+  std::printf("LIBRARY_TESTS_PASSED\n");
+}
+
 void testReader(clara::App& app, clara::Platform& platform, const std::string& dataDir, const std::string& booksDir,
                 const std::function<bool(const std::string&)>& tap) {
   using namespace clara;
@@ -533,6 +708,7 @@ int main(int argc, char** argv) {
   app.render();
 
   testReader(app, *platform, dataDir, booksDir, tapId);
+  testLibrary(app, *platform, dataDir, booksDir);
 
   // 4. Knowledge Graph & Backlink pagination
   app.navigateTo(clara::ScreenId::KnowledgeGraph);
